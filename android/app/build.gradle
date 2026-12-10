@@ -1,0 +1,16 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.kevin.prsocial'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.kevin.prsocial'
+        minSdk 24
+        targetSdk 28
+        versionCode 1
+        versionName '1.0'
+    }
+}
