@@ -72,6 +72,52 @@ def services():
         }), 502
 
 
+@app.get("/api/accounts")
+def accounts():
+    if not API_TOKEN:
+        return jsonify({
+            "ok": False,
+            "error": "api_token_not_configured"
+        }), 503
+
+    try:
+        response = requests.get(
+            f"{API_BASE}/accounts",
+            params={
+                "api_token": API_TOKEN,
+                "platform": "instagram",
+                "page": 1,
+                "limit": 100
+            },
+            timeout=15
+        )
+
+        try:
+            data = response.json()
+        except ValueError:
+            return jsonify({
+                "ok": False,
+                "error": "invalid_api_response"
+            }), 502
+
+        api_error = data.get("error") if isinstance(data, dict) else None
+        success = response.ok and not api_error
+
+        return jsonify({
+            "ok": success,
+            "status": response.status_code,
+            "error": api_error,
+            "data": data
+        }), response.status_code if response.status_code >= 400 else (502 if api_error else 200)
+
+    except requests.RequestException:
+        return jsonify({
+            "ok": False,
+            "error": "prsocial_connection_failed"
+        }), 502
+
+
+
 if __name__ == "__main__":
     app.run(
         host=os.getenv("HOST", "127.0.0.1"),

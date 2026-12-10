@@ -45,6 +45,19 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div id="serviceList" style="white-space:pre-line;color:#54b2ff;margin:15px 0"></div><button onclick="chargerServices()">Actualiser les tâches</button>
 </div>
 <div class="card">
+<h3>📸 Mes comptes Instagram associés</h3>
+<div id="accountList" style="white-space:pre-line;color:#54b2ff;margin:15px 0">Chargement des comptes...</div>
+<button onclick="chargerComptes()">Actualiser les comptes</button>
+</div>
+<div class="card">
+<h3>🗂️ File de tâches personnelles</h3>
+<p style="color:#a8b7cc">Ajoute tes propres tâches et liens. La progression est conservée localement.</p>
+<input id="personalTaskTitle" placeholder="Nom de la tâche" style="width:100%;padding:12px;margin:6px 0">
+<input id="personalTaskUrl" placeholder="Lien (https://...)" style="width:100%;padding:12px;margin:6px 0">
+<button onclick="ajouterTachePerso()">＋ Ajouter à la file</button>
+<div id="personalTaskList" style="margin-top:15px"></div>
+</div>
+<div class="card">
 <h3>📜 Historique des actions</h3>
 <div id="historyList" style="margin:15px 0"></div>
 <button onclick="effacerHistorique()" style="background:#a83248">Effacer l'historique</button>
@@ -222,7 +235,149 @@ async function chargerServices() {
     }
 }
 
-window.addEventListener("DOMContentLoaded", () => { afficherStats(); afficherHistorique(); chargerServices(); });
+async function chargerComptes() {
+    const list = document.getElementById("accountList");
+    list.textContent = "Chargement des comptes...";
+
+    try {
+        const response = await fetch("/api/accounts");
+        const result = await response.json();
+
+        if (!response.ok || result.ok !== true || result.data?.error) {
+            throw new Error(result.data?.error || result.error || "Erreur API");
+        }
+
+        const accounts = result.data?.accounts || [];
+
+        if (!accounts.length) {
+            list.textContent = "Aucun compte Instagram associé.";
+            return;
+        }
+
+        list.replaceChildren();
+
+        accounts.forEach(account => {
+            const card = document.createElement("div");
+            card.style.padding = "12px";
+            card.style.marginBottom = "10px";
+            card.style.border = "1px solid #34465e";
+            card.style.borderRadius = "10px";
+
+            const username = account.username || account.account_identity || account.identity || "Compte Instagram";
+            const status = account.status || "Inconnu";
+            const verification = account.check_status || "Non renseigné";
+            const completed = Number(account.tasks_completed || 0);
+
+            const details = document.createElement("p");
+            details.style.margin = "0";
+            details.textContent =
+                "@" + String(username).replace(/^@/, "") +
+                " | Statut : " + status +
+                " | Vérification : " + verification +
+                " | Tâches réalisées : " + completed;
+
+            card.appendChild(details);
+            list.appendChild(card);
+        });
+    } catch (error) {
+        list.textContent = "Impossible de charger les comptes : " + error.message;
+    }
+}
+
+
+const PERSONAL_TASKS_KEY = "kevin_pr_social_personal_tasks";
+
+function lireTachesPerso() {
+    try {
+        const v = JSON.parse(localStorage.getItem(PERSONAL_TASKS_KEY) || "[]");
+        return Array.isArray(v) ? v : [];
+    } catch (_) { return []; }
+}
+
+let tachesPerso = lireTachesPerso();
+
+function sauverTachesPerso() {
+    localStorage.setItem(PERSONAL_TASKS_KEY, JSON.stringify(tachesPerso));
+    afficherTachesPerso();
+}
+
+function ajouterTachePerso() {
+    const titleEl = document.getElementById("personalTaskTitle");
+    const urlEl = document.getElementById("personalTaskUrl");
+    const title = titleEl.value.trim();
+    const url = urlEl.value.trim();
+
+    if (!title) { alert("Entre un nom de tâche."); return; }
+    if (url) {
+        try {
+            const parsed = new URL(url);
+            if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+                alert("Le lien doit commencer par http:// ou https://"); return;
+            }
+        } catch (_) { alert("Lien invalide."); return; }
+    }
+
+    tachesPerso.push({
+        id: Date.now().toString() + Math.random().toString(16).slice(2),
+        title, url, done: false, createdAt: new Date().toISOString()
+    });
+    titleEl.value = "";
+    urlEl.value = "";
+    sauverTachesPerso();
+}
+
+function afficherTachesPerso() {
+    const list = document.getElementById("personalTaskList");
+    if (!list) return;
+    list.replaceChildren();
+
+    if (!tachesPerso.length) {
+        list.textContent = "Ta file personnelle est vide.";
+        return;
+    }
+
+    tachesPerso.forEach((task, index) => {
+        const card = document.createElement("div");
+        card.style.cssText = "background:#1b2940;padding:12px;border-radius:10px;margin:8px 0";
+
+        const title = document.createElement("strong");
+        title.textContent = (task.done ? "✅ " : "⏳ ") + task.title;
+        card.appendChild(title);
+
+        const actions = document.createElement("div");
+        actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px";
+
+        if (task.url) {
+            const open = document.createElement("button");
+            open.textContent = "🔗 Ouvrir le lien";
+            open.onclick = () => window.open(task.url, "_blank");
+            actions.appendChild(open);
+        }
+
+        const toggle = document.createElement("button");
+        toggle.textContent = task.done ? "↩ Remettre à faire" : "✓ Marquer terminée";
+        toggle.onclick = () => {
+            tachesPerso[index].done = !tachesPerso[index].done;
+            tachesPerso[index].updatedAt = new Date().toISOString();
+            sauverTachesPerso();
+        };
+        actions.appendChild(toggle);
+
+        const remove = document.createElement("button");
+        remove.textContent = "🗑 Supprimer";
+        remove.style.background = "#a83248";
+        remove.onclick = () => {
+            tachesPerso.splice(index, 1);
+            sauverTachesPerso();
+        };
+        actions.appendChild(remove);
+
+        card.appendChild(actions);
+        list.appendChild(card);
+    });
+}
+
+window.addEventListener("DOMContentLoaded", () => { afficherStats(); afficherHistorique(); chargerServices(); chargerComptes(); afficherTachesPerso(); });
 </script>
 
 </body>
