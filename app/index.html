@@ -45,6 +45,11 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div id="serviceList" style="white-space:pre-line;color:#54b2ff;margin:15px 0"></div><button onclick="chargerServices()">Actualiser les tâches</button>
 </div>
 <div class="card">
+<h3>📜 Historique des actions</h3>
+<div id="historyList" style="margin:15px 0"></div>
+<button onclick="effacerHistorique()" style="background:#a83248">Effacer l'historique</button>
+</div>
+<div class="card">
 <h3>⚙️ Paramètres</h3>
 <p style="color:#a8b7cc">Configuration et préférences de l'application.</p>
 </div>
@@ -75,11 +80,73 @@ function afficherStats() {
         stats.like + stats.follow;
 }
 
+const HISTORY_KEY = "kevin_pr_social_history";
+
+function lireHistorique() {
+    try {
+        const data = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+        return Array.isArray(data) ? data.slice(0, 100) : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+let historique = lireHistorique();
+
+function afficherHistorique() {
+    const list = document.getElementById("historyList");
+    list.innerHTML = "";
+
+    if (historique.length === 0) {
+        list.textContent = "Aucune action enregistrée pour le moment.";
+        return;
+    }
+
+    historique.forEach(item => {
+        const row = document.createElement("div");
+        row.style.cssText =
+            "padding:12px;margin:8px 0;background:#1b2940;border-radius:10px";
+
+        const type = document.createElement("div");
+        type.textContent = item.action === "like"
+            ? "❤️ Like Instagram réalisé"
+            : "👤 Follow Instagram réalisé";
+
+        const date = document.createElement("small");
+        const parsed = new Date(item.date);
+        date.textContent = isNaN(parsed.getTime())
+            ? "Date inconnue"
+            : parsed.toLocaleString("fr-FR");
+
+        date.style.color = "#9eabc2";
+        row.appendChild(type);
+        row.appendChild(date);
+        list.appendChild(row);
+    });
+}
+
+function effacerHistorique() {
+    if (!confirm("Effacer tout l'historique ? Les compteurs resteront inchangés.")) return;
+    historique = [];
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(historique));
+    afficherHistorique();
+}
+
 function marquerRealise(action) {
     if (action !== "like" && action !== "follow") return;
+
     stats[action]++;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
+
+    historique.unshift({
+        action: action,
+        date: new Date().toISOString()
+    });
+    historique = historique.slice(0, 100);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(historique));
+
     afficherStats();
+    afficherHistorique();
 }
 
 function afficherServices(services) {
@@ -139,7 +206,7 @@ async function chargerServices() {
     }
 }
 
-window.addEventListener("DOMContentLoaded", () => { afficherStats(); chargerServices(); });
+window.addEventListener("DOMContentLoaded", () => { afficherStats(); afficherHistorique(); chargerServices(); });
 </script>
 
 </body>
