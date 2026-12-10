@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.webkit.WebView;
 import android.webkit.WebSettings;
 import android.webkit.WebViewClient;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.widget.EditText;
 import android.text.InputType;
@@ -48,6 +49,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         webView = new WebView(this);
+        webView.addJavascriptInterface(this, "Android");
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -202,6 +204,55 @@ public class MainActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+
+    @JavascriptInterface
+    public void changerCleApi() {
+        runOnUiThread(() -> {
+            EditText input = new EditText(MainActivity.this);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            input.setHint("Nouvelle clé API PR.SOCIAL");
+
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Remplacer la clé API")
+                    .setMessage("La nouvelle clé sera chiffrée sur cet appareil.")
+                    .setView(input)
+                    .setNegativeButton("Annuler", null)
+                    .setPositiveButton("Enregistrer", (dialog, which) -> {
+                        String token = input.getText().toString().trim();
+                        if (token.isEmpty()) {
+                            Toast.makeText(MainActivity.this,
+                                    "Clé API vide.", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+
+                        try {
+                            enregistrerToken(token);
+
+                            if (Python.isStarted()) {
+                                Python.getInstance()
+                                        .getModule("server")
+                                        .callAttr("set_api_token", token);
+                            } else {
+                                demarrerBackend(token);
+                            }
+
+                            Toast.makeText(MainActivity.this,
+                                    "Nouvelle clé enregistrée.",
+                                    Toast.LENGTH_LONG).show();
+
+                            webView.post(() -> webView.evaluateJavascript(
+                                    "chargerServices(); chargerComptes();", null));
+
+                        } catch (Exception e) {
+                            afficherErreur("Impossible de remplacer la clé API.");
+                        }
+                    })
+                    .show();
+        });
     }
 
     private File copierInterface() throws Exception {

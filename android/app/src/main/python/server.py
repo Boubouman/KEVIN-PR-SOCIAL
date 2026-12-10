@@ -88,6 +88,12 @@ def restore_worker_state():
 restore_worker_state()
 
 
+def set_api_token(api_token):
+    global API_TOKEN
+    API_TOKEN = (api_token or "").strip()
+    return bool(API_TOKEN)
+
+
 def api_get(endpoint, params=None):
     if not API_TOKEN:
         return None, {"error": "api_token_not_configured"}, 503
