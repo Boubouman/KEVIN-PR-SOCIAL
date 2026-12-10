@@ -401,10 +401,24 @@ async function envoyerCommande(url) {
         method: "POST",
         headers: {"Content-Type": "application/json"}
     });
-    const result = await response.json();
-    if (!response.ok || result.ok !== true) {
-        throw new Error(result.error || "Erreur du serveur");
+
+    const raw = await response.text();
+    let result;
+
+    try {
+        result = JSON.parse(raw);
+    } catch (e) {
+        throw new Error(
+            "Réponse non JSON — HTTP " + response.status +
+            " — URL : " + response.url +
+            " — Début : " + raw.slice(0, 180)
+        );
     }
+
+    if (!response.ok || result.ok !== true) {
+        throw new Error(result.error || "Erreur HTTP " + response.status);
+    }
+
     return result;
 }
 
