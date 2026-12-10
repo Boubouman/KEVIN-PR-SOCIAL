@@ -19,7 +19,7 @@ public class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
 
         webView.setWebViewClient(new WebViewClient());
-        webView.loadUrl("file:///android_asset/index.html");
+        webView.loadUrl("http://127.0.0.1:5000/");
 
         setContentView(webView);
     }

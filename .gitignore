@@ -6,3 +6,23 @@ local.properties
 *.keystore
 *.apk
 *.aab
+
+# Secrets et configuration privée
+.env
+.env.*
+!.env.example
+*.secret
+*.token
+.prsocial_token
+backend/secrets/
+
+# Fichiers privés du backend
+backend/.env
+backend/*.log
+backend/*.pid
+backend/*.backup*
+backend/__pycache__/
+*.py[cod]
+
+# Sauvegarde Android locale
+*.java.backup
