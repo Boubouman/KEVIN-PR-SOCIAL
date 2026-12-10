@@ -159,15 +159,31 @@ function afficherServices(services) {
             "background:#1b2940;padding:14px;border-radius:12px;margin:10px 0";
 
         const name = document.createElement("div");
-        name.textContent = service.name + " : " +
-            service.available + " disponibles";
-        name.style.marginBottom = "10px";
+        name.textContent = service.name || "Service Instagram";
+        name.style.cssText = "font-weight:bold;margin-bottom:10px";
         row.appendChild(name);
+
+        const details = document.createElement("div");
+        details.style.cssText =
+            "color:#c5d0e0;font-size:14px;line-height:1.8";
+
+        const reward = Number(service.reward || 0);
+        const delay = Number(service.delay || 0);
+
+        details.textContent =
+            "Réseau : " + (service.platform || "Inconnu") +
+            " | Disponibles : " + Number(service.available || 0) +
+            " | Récompense : $" + reward.toFixed(5) +
+            " | Délai : " + delay + " secondes" +
+            " | En attente : " + Number(service.queued || 0);
+
+        row.appendChild(details);
 
         if (service.action === "like" || service.action === "follow") {
             const button = document.createElement("button");
             button.textContent = "＋ Marquer comme réalisé";
             button.style.padding = "11px";
+            button.style.marginTop = "10px";
             button.addEventListener("click", () =>
                 marquerRealise(service.action)
             );

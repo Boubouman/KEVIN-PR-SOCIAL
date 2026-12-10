@@ -49,13 +49,21 @@ def services():
         try:
             data = response.json()
         except ValueError:
-            data = {"error": "invalid_api_response"}
+            return jsonify({
+                "ok": False,
+                "status": response.status_code,
+                "error": "invalid_api_response"
+            }), 502
+
+        api_error = data.get("error") if isinstance(data, dict) else None
+        success = response.ok and not api_error
 
         return jsonify({
-            "ok": response.ok,
+            "ok": success,
             "status": response.status_code,
+            "error": api_error,
             "data": data
-        }), response.status_code
+        }), response.status_code if response.status_code >= 400 else (502 if api_error else 200)
 
     except requests.RequestException:
         return jsonify({
