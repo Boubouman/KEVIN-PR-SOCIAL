@@ -164,6 +164,29 @@ def accounts():
     }), status if status >= 400 else 200
 
 
+@app.get("/api/accounts/confirm")
+def confirm_account():
+    data, error, status = api_get("accounts/confirm", {
+        "usernames": ACCOUNT_IDENTITY,
+        "post": 1
+    })
+
+    if error:
+        return jsonify({"ok": False, **error}), status
+
+    if status >= 400:
+        return jsonify({"ok": False, "data": data}), status
+
+    if data.get("error"):
+        return jsonify({
+            "ok": False,
+            "error": data.get("error"),
+            "data": data
+        }), 200
+
+    return jsonify({"ok": True, "data": data}), 200
+
+
 @app.post("/api/work/start")
 def start_work():
     global work_enabled
