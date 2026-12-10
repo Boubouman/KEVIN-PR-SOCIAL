@@ -40,6 +40,13 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div class="stat">Actions suivies <span class="value" id="totalDone">0</span></div>
 </div>
 <div class="card">
+<h3>⚡ Contrôle du travail automatique</h3>
+<div class="stat">État du travail <span class="value" id="workStatus">Arrêté</span></div>
+<div id="workMessage" style="color:#a8b7cc;margin:12px 0">Le travail automatique est désactivé.</div>
+<button id="startWorkButton" onclick="activerTravail()" style="background:#168b55;margin-bottom:10px">▶ ACTIVER LE TRAVAIL</button>
+<button id="stopWorkButton" onclick="arreterTravail()" style="background:#a83248">■ ARRÊTER LE TRAVAIL</button>
+</div>
+<div class="card">
 <h3>📱 Instagram</h3>
 <p style="color:#a8b7cc">Suivi des tâches et statistiques de votre compte.</p>
 <div id="serviceList" style="white-space:pre-line;color:#54b2ff;margin:15px 0"></div><button onclick="chargerServices()">Actualiser les tâches</button>
@@ -192,16 +199,7 @@ function afficherServices(services) {
 
         row.appendChild(details);
 
-        if (service.action === "like" || service.action === "follow") {
-            const button = document.createElement("button");
-            button.textContent = "＋ Marquer comme réalisé";
-            button.style.padding = "11px";
-            button.style.marginTop = "10px";
-            button.addEventListener("click", () =>
-                marquerRealise(service.action)
-            );
-            row.appendChild(button);
-        }
+
 
         list.appendChild(row);
     });
@@ -377,7 +375,208 @@ function afficherTachesPerso() {
     });
 }
 
-window.addEventListener("DOMContentLoaded", () => { afficherStats(); afficherHistorique(); chargerServices(); chargerComptes(); afficherTachesPerso(); });
+
+let travailActif = false;
+let commandeEnCours = false;
+let verificationTimer = null;
+let currentOrder = null;
+
+function afficherEtatTravail(message) {
+    const status = document.getElementById("workStatus");
+    const info = document.getElementById("workMessage");
+    const start = document.getElementById("startWorkButton");
+    const stop = document.getElementById("stopWorkButton");
+
+    status.textContent = travailActif ? "ACTIF" : "ARRÊTÉ";
+    status.style.color = travailActif ? "#43df91" : "#ff7185";
+    info.textContent = message;
+    start.disabled = travailActif;
+    stop.disabled = !travailActif;
+    start.style.opacity = travailActif ? "0.5" : "1";
+    stop.style.opacity = travailActif ? "1" : "0.5";
+}
+
+async function envoyerCommande(url) {
+    const response = await fetch(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"}
+    });
+    const result = await response.json();
+    if (!response.ok || result.ok !== true) {
+        throw new Error(result.error || "Erreur du serveur");
+    }
+    return result;
+}
+
+async function activerTravail() {
+    if (commandeEnCours || travailActif) return;
+    commandeEnCours = true;
+    try {
+        await envoyerCommande("/api/work/start");
+        travailActif = true;
+        afficherEtatTravail("Travail activé. Recherche d'une tâche...");
+        await prendreProchaineTache();
+    } catch (error) {
+        afficherEtatTravail("Impossible de démarrer : " + error.message);
+    } finally {
+        commandeEnCours = false;
+    }
+}
+
+async function arreterTravail() {
+    if (commandeEnCours || !travailActif) return;
+    commandeEnCours = true;
+    try {
+        await envoyerCommande("/api/work/stop");
+        travailActif = false;
+        afficherEtatTravail(
+            currentOrder
+                ? "Arrêt demandé. La tâche en cours sera encore vérifiée, sans nouvelle réservation."
+                : "Travail arrêté. Aucune nouvelle tâche ne sera réservée."
+        );
+    } catch (error) {
+        afficherEtatTravail("Erreur lors de l'arrêt : " + error.message);
+    } finally {
+        commandeEnCours = false;
+    }
+}
+
+async function prendreProchaineTache() {
+    if (!travailActif || currentOrder) return;
+
+    afficherEtatTravail("Réservation d'une tâche auprès de PR.SOCIAL...");
+
+    try {
+        const result = await envoyerCommande("/api/work/next");
+        currentOrder = result.order;
+
+        if (!currentOrder || !currentOrder.url) {
+            throw new Error("Lien de tâche absent.");
+        }
+
+        afficherEtatTravail(
+            "Tâche réservée : " + currentOrder.action +
+            ". Ouverture d'Instagram..."
+        );
+
+        window.location.href = currentOrder.url;
+    } catch (error) {
+        afficherEtatTravail("Réservation impossible : " + error.message);
+    }
+}
+
+async function verifierTache() {
+    if (!currentOrder) return;
+
+    afficherEtatTravail("Vérification de la tâche auprès de PR.SOCIAL...");
+
+    try {
+        const response = await fetch("/api/work/check", {method: "POST"});
+        const result = await response.json();
+
+        if (result.pending) {
+            afficherEtatTravail(
+                "PR.SOCIAL vérifie encore ton action. Nouvelle vérification dans 15 secondes..."
+            );
+            clearTimeout(verificationTimer);
+            verificationTimer = setTimeout(verifierTache, 15000);
+            return;
+        }
+
+        if (result.completed === true) {
+            const action = currentOrder.action;
+            const retryAfter = Math.max(0, Number(currentOrder.retry_after || 0));
+
+            currentOrder = null;
+            clearTimeout(verificationTimer);
+
+            if (action === "like" || action === "follow") {
+                stats[action]++;
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
+
+                historique.unshift({
+                    action: action,
+                    date: new Date().toISOString()
+                });
+
+                historique = historique.slice(0, 100);
+                localStorage.setItem(HISTORY_KEY, JSON.stringify(historique));
+                afficherStats();
+                afficherHistorique();
+            }
+
+            afficherEtatTravail(
+                "Tâche confirmée par PR.SOCIAL ! Récompense : $" +
+                Number(result.reward || 0).toFixed(5)
+            );
+
+            if (travailActif) {
+                setTimeout(prendreProchaineTache, retryAfter * 1000);
+            }
+            return;
+        }
+
+        if (
+            result.error === "order_not_taken" ||
+            result.error === "account_not_linked" ||
+            result.error === "account_identity_invalid" ||
+            result.error === "no_active_order"
+        ) {
+            currentOrder = null;
+            clearTimeout(verificationTimer);
+
+            afficherEtatTravail(
+                "Tâche non confirmée : " +
+                result.error +
+                ". Elle a été retirée."
+            );
+
+            if (travailActif && result.error !== "no_active_order") {
+                setTimeout(prendreProchaineTache, 3000);
+            }
+            return;
+        }
+
+        afficherEtatTravail(
+            "Tâche non confirmée : " +
+            (result.error || "vérification impossible") +
+            ". Vérifie ton action avant de continuer."
+        );
+
+    } catch (error) {
+        afficherEtatTravail("Erreur de vérification : " + error.message);
+    }
+}
+
+window.addEventListener("instagramReturned", () => {
+    if (currentOrder) verifierTache();
+});
+
+async function restaurerEtatTravail() {
+    try {
+        const response = await fetch("/api/work/status");
+        const result = await response.json();
+
+        travailActif = result.enabled === true;
+        currentOrder = result.active_order || null;
+
+        afficherEtatTravail(
+            currentOrder
+                ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
+                : travailActif
+                    ? "Travail actif. Recherche d'une tâche..."
+                    : "Le travail automatique est désactivé."
+        );
+
+        if (travailActif && !currentOrder) {
+            prendreProchaineTache();
+        }
+    } catch (error) {
+        afficherEtatTravail("État du travail indisponible.");
+    }
+}
+
+window.addEventListener("DOMContentLoaded", () => { restaurerEtatTravail(); afficherStats(); afficherHistorique(); chargerServices(); chargerComptes(); afficherTachesPerso(); });
 </script>
 
 </body>

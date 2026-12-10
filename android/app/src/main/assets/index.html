@@ -29,18 +29,45 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div class="card">
 <h3>Bienvenue 👋</h3>
 <p style="color:#a8b7cc">Votre espace personnel de gestion PR SOCIAL.</p>
-<button onclick="alert('Module de connexion API à construire')">Connecter PR.SOCIAL</button>
+<button onclick="chargerServices()">Connecter PR.SOCIAL</button>
 </div>
 <div class="card">
 <h3>📊 Tableau de bord</h3>
-<div class="stat">État de connexion <span class="value">Non connecté</span></div>
-<div class="stat">Tâches détectées <span class="value">0</span></div>
-<div class="stat">Actions suivies <span class="value">0</span></div>
+<div class="stat">État de connexion <span class="value" id="connectionStatus">En attente</span></div>
+<div class="stat">Tâches disponibles <span class="value" id="taskCount">0</span></div>
+<div class="stat">Likes réalisés <span class="value" id="likeDone">0</span></div>
+<div class="stat">Abonnements réalisés <span class="value" id="followDone">0</span></div>
+<div class="stat">Actions suivies <span class="value" id="totalDone">0</span></div>
+</div>
+<div class="card">
+<h3>⚡ Contrôle du travail automatique</h3>
+<div class="stat">État du travail <span class="value" id="workStatus">Arrêté</span></div>
+<div id="workMessage" style="color:#a8b7cc;margin:12px 0">Le travail automatique est désactivé.</div>
+<button id="startWorkButton" onclick="activerTravail()" style="background:#168b55;margin-bottom:10px">▶ ACTIVER LE TRAVAIL</button>
+<button id="stopWorkButton" onclick="arreterTravail()" style="background:#a83248">■ ARRÊTER LE TRAVAIL</button>
 </div>
 <div class="card">
 <h3>📱 Instagram</h3>
 <p style="color:#a8b7cc">Suivi des tâches et statistiques de votre compte.</p>
-<button onclick="alert('Module Instagram à construire')">Ouvrir Instagram</button>
+<div id="serviceList" style="white-space:pre-line;color:#54b2ff;margin:15px 0"></div><button onclick="chargerServices()">Actualiser les tâches</button>
+</div>
+<div class="card">
+<h3>📸 Mes comptes Instagram associés</h3>
+<div id="accountList" style="white-space:pre-line;color:#54b2ff;margin:15px 0">Chargement des comptes...</div>
+<button onclick="chargerComptes()">Actualiser les comptes</button>
+</div>
+<div class="card">
+<h3>🗂️ File de tâches personnelles</h3>
+<p style="color:#a8b7cc">Ajoute tes propres tâches et liens. La progression est conservée localement.</p>
+<input id="personalTaskTitle" placeholder="Nom de la tâche" style="width:100%;padding:12px;margin:6px 0">
+<input id="personalTaskUrl" placeholder="Lien (https://...)" style="width:100%;padding:12px;margin:6px 0">
+<button onclick="ajouterTachePerso()">＋ Ajouter à la file</button>
+<div id="personalTaskList" style="margin-top:15px"></div>
+</div>
+<div class="card">
+<h3>📜 Historique des actions</h3>
+<div id="historyList" style="margin:15px 0"></div>
+<button onclick="effacerHistorique()" style="background:#a83248">Effacer l'historique</button>
 </div>
 <div class="card">
 <h3>⚙️ Paramètres</h3>
@@ -48,5 +75,509 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 </div>
 </main>
 <footer>KEVIN PR SOCIAL • VERSION 1.0</footer>
+
+<script>
+const STORAGE_KEY = "kevin_pr_social_stats";
+
+function lireStats() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+        return {
+            like: Math.max(0, Number(saved.like) || 0),
+            follow: Math.max(0, Number(saved.follow) || 0)
+        };
+    } catch (e) {
+        return {like: 0, follow: 0};
+    }
+}
+
+let stats = lireStats();
+
+function afficherStats() {
+    document.getElementById("likeDone").textContent = stats.like;
+    document.getElementById("followDone").textContent = stats.follow;
+    document.getElementById("totalDone").textContent =
+        stats.like + stats.follow;
+}
+
+const HISTORY_KEY = "kevin_pr_social_history";
+
+function lireHistorique() {
+    try {
+        const data = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+        return Array.isArray(data) ? data.slice(0, 100) : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+let historique = lireHistorique();
+
+function afficherHistorique() {
+    const list = document.getElementById("historyList");
+    list.innerHTML = "";
+
+    if (historique.length === 0) {
+        list.textContent = "Aucune action enregistrée pour le moment.";
+        return;
+    }
+
+    historique.forEach(item => {
+        const row = document.createElement("div");
+        row.style.cssText =
+            "padding:12px;margin:8px 0;background:#1b2940;border-radius:10px";
+
+        const type = document.createElement("div");
+        type.textContent = item.action === "like"
+            ? "❤️ Like Instagram réalisé"
+            : "👤 Follow Instagram réalisé";
+
+        const date = document.createElement("small");
+        const parsed = new Date(item.date);
+        date.textContent = isNaN(parsed.getTime())
+            ? "Date inconnue"
+            : parsed.toLocaleString("fr-FR");
+
+        date.style.color = "#9eabc2";
+        row.appendChild(type);
+        row.appendChild(date);
+        list.appendChild(row);
+    });
+}
+
+function effacerHistorique() {
+    if (!confirm("Effacer tout l'historique ? Les compteurs resteront inchangés.")) return;
+    historique = [];
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(historique));
+    afficherHistorique();
+}
+
+function marquerRealise(action) {
+    if (action !== "like" && action !== "follow") return;
+
+    stats[action]++;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
+
+    historique.unshift({
+        action: action,
+        date: new Date().toISOString()
+    });
+    historique = historique.slice(0, 100);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(historique));
+
+    afficherStats();
+    afficherHistorique();
+}
+
+function afficherServices(services) {
+    const list = document.getElementById("serviceList");
+    list.innerHTML = "";
+
+    services.forEach(service => {
+        const row = document.createElement("div");
+        row.style.cssText =
+            "background:#1b2940;padding:14px;border-radius:12px;margin:10px 0";
+
+        const name = document.createElement("div");
+        name.textContent = service.name || "Service Instagram";
+        name.style.cssText = "font-weight:bold;margin-bottom:10px";
+        row.appendChild(name);
+
+        const details = document.createElement("div");
+        details.style.cssText =
+            "color:#c5d0e0;font-size:14px;line-height:1.8";
+
+        const reward = Number(service.reward || 0);
+        const delay = Number(service.delay || 0);
+
+        details.textContent =
+            "Réseau : " + (service.platform || "Inconnu") +
+            " | Disponibles : " + Number(service.available || 0) +
+            " | Récompense : $" + reward.toFixed(5) +
+            " | Délai : " + delay + " secondes" +
+            " | En attente : " + Number(service.queued || 0);
+
+        row.appendChild(details);
+
+
+
+        list.appendChild(row);
+    });
+}
+
+async function chargerServices() {
+    const status = document.getElementById("connectionStatus");
+    const count = document.getElementById("taskCount");
+    const list = document.getElementById("serviceList");
+
+    status.textContent = "Connexion...";
+    try {
+        const response = await fetch("/api/services");
+        const result = await response.json();
+
+        if (!response.ok || result.ok !== true || result.data?.error) {
+            throw new Error(result.data?.error || result.error || "Erreur API");
+        }
+
+        const services = result.data?.services || [];
+        const total = services.reduce(
+            (sum, service) => sum + Number(service.available || 0), 0
+        );
+
+        count.textContent = total;
+        status.textContent = "Connecté";
+        afficherServices(services);
+    } catch (error) {
+        status.textContent = "Erreur";
+        list.textContent = "Connexion impossible : " + error.message;
+    }
+}
+
+async function chargerComptes() {
+    const list = document.getElementById("accountList");
+    list.textContent = "Chargement des comptes...";
+
+    try {
+        const response = await fetch("/api/accounts");
+        const result = await response.json();
+
+        if (!response.ok || result.ok !== true || result.data?.error) {
+            throw new Error(result.data?.error || result.error || "Erreur API");
+        }
+
+        const accounts = result.data?.accounts || [];
+
+        if (!accounts.length) {
+            list.textContent = "Aucun compte Instagram associé.";
+            return;
+        }
+
+        list.replaceChildren();
+
+        accounts.forEach(account => {
+            const card = document.createElement("div");
+            card.style.padding = "12px";
+            card.style.marginBottom = "10px";
+            card.style.border = "1px solid #34465e";
+            card.style.borderRadius = "10px";
+
+            const username = account.username || account.account_identity || account.identity || "Compte Instagram";
+            const status = account.status || "Inconnu";
+            const verification = account.check_status || "Non renseigné";
+            const completed = Number(account.tasks_completed || 0);
+
+            const details = document.createElement("p");
+            details.style.margin = "0";
+            details.textContent =
+                "@" + String(username).replace(/^@/, "") +
+                " | Statut : " + status +
+                " | Vérification : " + verification +
+                " | Tâches réalisées : " + completed;
+
+            card.appendChild(details);
+            list.appendChild(card);
+        });
+    } catch (error) {
+        list.textContent = "Impossible de charger les comptes : " + error.message;
+    }
+}
+
+
+const PERSONAL_TASKS_KEY = "kevin_pr_social_personal_tasks";
+
+function lireTachesPerso() {
+    try {
+        const v = JSON.parse(localStorage.getItem(PERSONAL_TASKS_KEY) || "[]");
+        return Array.isArray(v) ? v : [];
+    } catch (_) { return []; }
+}
+
+let tachesPerso = lireTachesPerso();
+
+function sauverTachesPerso() {
+    localStorage.setItem(PERSONAL_TASKS_KEY, JSON.stringify(tachesPerso));
+    afficherTachesPerso();
+}
+
+function ajouterTachePerso() {
+    const titleEl = document.getElementById("personalTaskTitle");
+    const urlEl = document.getElementById("personalTaskUrl");
+    const title = titleEl.value.trim();
+    const url = urlEl.value.trim();
+
+    if (!title) { alert("Entre un nom de tâche."); return; }
+    if (url) {
+        try {
+            const parsed = new URL(url);
+            if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+                alert("Le lien doit commencer par http:// ou https://"); return;
+            }
+        } catch (_) { alert("Lien invalide."); return; }
+    }
+
+    tachesPerso.push({
+        id: Date.now().toString() + Math.random().toString(16).slice(2),
+        title, url, done: false, createdAt: new Date().toISOString()
+    });
+    titleEl.value = "";
+    urlEl.value = "";
+    sauverTachesPerso();
+}
+
+function afficherTachesPerso() {
+    const list = document.getElementById("personalTaskList");
+    if (!list) return;
+    list.replaceChildren();
+
+    if (!tachesPerso.length) {
+        list.textContent = "Ta file personnelle est vide.";
+        return;
+    }
+
+    tachesPerso.forEach((task, index) => {
+        const card = document.createElement("div");
+        card.style.cssText = "background:#1b2940;padding:12px;border-radius:10px;margin:8px 0";
+
+        const title = document.createElement("strong");
+        title.textContent = (task.done ? "✅ " : "⏳ ") + task.title;
+        card.appendChild(title);
+
+        const actions = document.createElement("div");
+        actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px";
+
+        if (task.url) {
+            const open = document.createElement("button");
+            open.textContent = "🔗 Ouvrir le lien";
+            open.onclick = () => window.open(task.url, "_blank");
+            actions.appendChild(open);
+        }
+
+        const toggle = document.createElement("button");
+        toggle.textContent = task.done ? "↩ Remettre à faire" : "✓ Marquer terminée";
+        toggle.onclick = () => {
+            tachesPerso[index].done = !tachesPerso[index].done;
+            tachesPerso[index].updatedAt = new Date().toISOString();
+            sauverTachesPerso();
+        };
+        actions.appendChild(toggle);
+
+        const remove = document.createElement("button");
+        remove.textContent = "🗑 Supprimer";
+        remove.style.background = "#a83248";
+        remove.onclick = () => {
+            tachesPerso.splice(index, 1);
+            sauverTachesPerso();
+        };
+        actions.appendChild(remove);
+
+        card.appendChild(actions);
+        list.appendChild(card);
+    });
+}
+
+
+let travailActif = false;
+let commandeEnCours = false;
+let verificationTimer = null;
+let currentOrder = null;
+
+function afficherEtatTravail(message) {
+    const status = document.getElementById("workStatus");
+    const info = document.getElementById("workMessage");
+    const start = document.getElementById("startWorkButton");
+    const stop = document.getElementById("stopWorkButton");
+
+    status.textContent = travailActif ? "ACTIF" : "ARRÊTÉ";
+    status.style.color = travailActif ? "#43df91" : "#ff7185";
+    info.textContent = message;
+    start.disabled = travailActif;
+    stop.disabled = !travailActif;
+    start.style.opacity = travailActif ? "0.5" : "1";
+    stop.style.opacity = travailActif ? "1" : "0.5";
+}
+
+async function envoyerCommande(url) {
+    const response = await fetch(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"}
+    });
+    const result = await response.json();
+    if (!response.ok || result.ok !== true) {
+        throw new Error(result.error || "Erreur du serveur");
+    }
+    return result;
+}
+
+async function activerTravail() {
+    if (commandeEnCours || travailActif) return;
+    commandeEnCours = true;
+    try {
+        await envoyerCommande("/api/work/start");
+        travailActif = true;
+        afficherEtatTravail("Travail activé. Recherche d'une tâche...");
+        await prendreProchaineTache();
+    } catch (error) {
+        afficherEtatTravail("Impossible de démarrer : " + error.message);
+    } finally {
+        commandeEnCours = false;
+    }
+}
+
+async function arreterTravail() {
+    if (commandeEnCours || !travailActif) return;
+    commandeEnCours = true;
+    try {
+        await envoyerCommande("/api/work/stop");
+        travailActif = false;
+        afficherEtatTravail(
+            currentOrder
+                ? "Arrêt demandé. La tâche en cours sera encore vérifiée, sans nouvelle réservation."
+                : "Travail arrêté. Aucune nouvelle tâche ne sera réservée."
+        );
+    } catch (error) {
+        afficherEtatTravail("Erreur lors de l'arrêt : " + error.message);
+    } finally {
+        commandeEnCours = false;
+    }
+}
+
+async function prendreProchaineTache() {
+    if (!travailActif || currentOrder) return;
+
+    afficherEtatTravail("Réservation d'une tâche auprès de PR.SOCIAL...");
+
+    try {
+        const result = await envoyerCommande("/api/work/next");
+        currentOrder = result.order;
+
+        if (!currentOrder || !currentOrder.url) {
+            throw new Error("Lien de tâche absent.");
+        }
+
+        afficherEtatTravail(
+            "Tâche réservée : " + currentOrder.action +
+            ". Ouverture d'Instagram..."
+        );
+
+        window.location.href = currentOrder.url;
+    } catch (error) {
+        afficherEtatTravail("Réservation impossible : " + error.message);
+    }
+}
+
+async function verifierTache() {
+    if (!currentOrder) return;
+
+    afficherEtatTravail("Vérification de la tâche auprès de PR.SOCIAL...");
+
+    try {
+        const response = await fetch("/api/work/check", {method: "POST"});
+        const result = await response.json();
+
+        if (result.pending) {
+            afficherEtatTravail(
+                "PR.SOCIAL vérifie encore ton action. Nouvelle vérification dans 15 secondes..."
+            );
+            clearTimeout(verificationTimer);
+            verificationTimer = setTimeout(verifierTache, 15000);
+            return;
+        }
+
+        if (result.completed === true) {
+            const action = currentOrder.action;
+            const retryAfter = Math.max(0, Number(currentOrder.retry_after || 0));
+
+            currentOrder = null;
+            clearTimeout(verificationTimer);
+
+            if (action === "like" || action === "follow") {
+                stats[action]++;
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
+
+                historique.unshift({
+                    action: action,
+                    date: new Date().toISOString()
+                });
+
+                historique = historique.slice(0, 100);
+                localStorage.setItem(HISTORY_KEY, JSON.stringify(historique));
+                afficherStats();
+                afficherHistorique();
+            }
+
+            afficherEtatTravail(
+                "Tâche confirmée par PR.SOCIAL ! Récompense : $" +
+                Number(result.reward || 0).toFixed(5)
+            );
+
+            if (travailActif) {
+                setTimeout(prendreProchaineTache, retryAfter * 1000);
+            }
+            return;
+        }
+
+        if (
+            result.error === "order_not_taken" ||
+            result.error === "account_not_linked" ||
+            result.error === "account_identity_invalid" ||
+            result.error === "no_active_order"
+        ) {
+            currentOrder = null;
+            clearTimeout(verificationTimer);
+
+            afficherEtatTravail(
+                "Tâche non confirmée : " +
+                result.error +
+                ". Elle a été retirée."
+            );
+
+            if (travailActif && result.error !== "no_active_order") {
+                setTimeout(prendreProchaineTache, 3000);
+            }
+            return;
+        }
+
+        afficherEtatTravail(
+            "Tâche non confirmée : " +
+            (result.error || "vérification impossible") +
+            ". Vérifie ton action avant de continuer."
+        );
+
+    } catch (error) {
+        afficherEtatTravail("Erreur de vérification : " + error.message);
+    }
+}
+
+window.addEventListener("instagramReturned", () => {
+    if (currentOrder) verifierTache();
+});
+
+async function restaurerEtatTravail() {
+    try {
+        const response = await fetch("/api/work/status");
+        const result = await response.json();
+
+        travailActif = result.enabled === true;
+        currentOrder = result.active_order || null;
+
+        afficherEtatTravail(
+            currentOrder
+                ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
+                : travailActif
+                    ? "Travail actif. Recherche d'une tâche..."
+                    : "Le travail automatique est désactivé."
+        );
+
+        if (travailActif && !currentOrder) {
+            prendreProchaineTache();
+        }
+    } catch (error) {
+        afficherEtatTravail("État du travail indisponible.");
+    }
+}
+
+window.addEventListener("DOMContentLoaded", () => { restaurerEtatTravail(); afficherStats(); afficherHistorique(); chargerServices(); chargerComptes(); afficherTachesPerso(); });
+</script>
+
 </body>
 </html>

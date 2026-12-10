@@ -26,3 +26,12 @@ backend/__pycache__/
 
 # Sauvegarde Android locale
 *.java.backup
+backend/.worker_state.json
+
+# Sauvegardes locales
+*.bak
+*.bak[0-9]*
+js_check_temp.js
+
+# Sauvegarde locale Chaquopy
+*.avant_chaquopy
