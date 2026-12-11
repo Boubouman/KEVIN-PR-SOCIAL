@@ -39,6 +39,7 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div class="stat">Likes réalisés <span class="value" id="likeDone">0</span></div>
 <div class="stat">Abonnements réalisés <span class="value" id="followDone">0</span></div>
 <div class="stat">Actions suivies <span class="value" id="totalDone">0</span></div>
+<div class="stat">💰 Argent gagné <span class="value" id="earnedTotal">$0.00000</span></div>
 </div>
 <div class="card">
 <h3>⚡ Contrôle du travail automatique</h3>
@@ -88,10 +89,11 @@ function lireStats() {
         const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
         return {
             like: Math.max(0, Number(saved.like) || 0),
-            follow: Math.max(0, Number(saved.follow) || 0)
+            follow: Math.max(0, Number(saved.follow) || 0),
+            earned: Math.max(0, Number(saved.earned) || 0)
         };
     } catch (e) {
-        return {like: 0, follow: 0};
+        return {like: 0, follow: 0, earned: 0};
     }
 }
 
@@ -102,6 +104,8 @@ function afficherStats() {
     document.getElementById("followDone").textContent = stats.follow;
     document.getElementById("totalDone").textContent =
         stats.like + stats.follow;
+    document.getElementById("earnedTotal").textContent =
+        "$" + Number(stats.earned || 0).toFixed(5);
 }
 
 const HISTORY_KEY = "kevin_pr_social_history";
@@ -136,14 +140,25 @@ function afficherHistorique() {
             ? "❤️ Like Instagram réalisé"
             : "👤 Follow Instagram réalisé";
 
+        const reward = document.createElement("div");
+        reward.textContent = item.reward !== undefined
+            ? "💵 Récompense : $" + Math.max(0, Number(item.reward) || 0).toFixed(5)
+            : "💵 Récompense : non renseignée";
+
+        const account = document.createElement("div");
+        account.textContent =
+            "👤 Compte : " + (item.account || "Non identifié");
+
         const date = document.createElement("small");
         const parsed = new Date(item.date);
         date.textContent = isNaN(parsed.getTime())
             ? "Date inconnue"
             : parsed.toLocaleString("fr-FR");
-
         date.style.color = "#9eabc2";
+
         row.appendChild(type);
+        row.appendChild(reward);
+        row.appendChild(account);
         row.appendChild(date);
         list.appendChild(row);
     });
@@ -578,17 +593,23 @@ async function verifierTacheInterne() {
         if (result.completed === true) {
             const action = currentOrder.action;
             const retryAfter = Math.max(0, Number(currentOrder.retry_after || 0));
+            const reward = Math.max(0, Number(result.reward) || 0);
+            const account = currentOrder.account_identity ||
+                currentOrder.username || "Compte non identifié";
 
             currentOrder = null;
             clearTimeout(verificationTimer);
 
             if (action === "like" || action === "follow") {
                 stats[action]++;
+                stats.earned = Math.max(0, Number(stats.earned) || 0) + reward;
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
 
                 historique.unshift({
                     action: action,
-                    date: new Date().toISOString()
+                    date: new Date().toISOString(),
+                    reward: reward,
+                    account: account
                 });
 
                 historique = historique.slice(0, 100);

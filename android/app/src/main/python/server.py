@@ -283,10 +283,31 @@ def next_order():
 
         order_data = result.get("response")
         if not isinstance(order_data, dict):
+            api_error = result.get("error", "invalid_order_response")
+
+            if api_error == "empty":
+                retry_after = result.get("retry_after", 0)
+                try:
+                    retry_after = max(0, int(retry_after or 0))
+                except (TypeError, ValueError):
+                    retry_after = 0
+
+                return jsonify({
+                    "ok": False,
+                    "error": (
+                        "Aucune tâche disponible pour ce service."
+                        + (
+                            f" Réessaie dans {retry_after} secondes."
+                            if retry_after else ""
+                        )
+                    ),
+                    "code": "empty",
+                    "retry_after": retry_after
+                }), 409
+
             return jsonify({
                 "ok": False,
-                "error": result.get("error", "invalid_order_response"),
-                "details": result
+                "error": str(api_error)
             }), 409
 
         if not order_data.get("id") or not order_data.get("url"):
