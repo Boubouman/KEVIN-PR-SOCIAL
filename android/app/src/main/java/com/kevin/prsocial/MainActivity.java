@@ -1,6 +1,18 @@
 package com.kevin.prsocial;
 
 import android.app.Activity;
+import android.graphics.PixelFormat;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Button;
 import android.app.AlertDialog;
 import android.os.Bundle;
 import android.content.Intent;
@@ -390,4 +402,150 @@ public class MainActivity extends Activity {
             super.onBackPressed();
         }
     }
+
+
+    private WindowManager fenetreFlottante;
+    private View panneauFlottant;
+
+    @android.webkit.JavascriptInterface
+    public void activerModeFlottant() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                        && !Settings.canDrawOverlays(MainActivity.this)) {
+                    Intent intent = new Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())
+                    );
+                    startActivity(intent);
+                    Toast.makeText(MainActivity.this,
+                            "Autorise l'affichage par-dessus les autres applications.",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                afficherPanneauFlottant();
+            }
+        });
+    }
+
+    private void afficherPanneauFlottant() {
+        if (panneauFlottant != null) return;
+
+        fenetreFlottante = (WindowManager) getSystemService(WINDOW_SERVICE);
+
+        LinearLayout panneau = new LinearLayout(this);
+        panneau.setOrientation(LinearLayout.VERTICAL);
+        panneau.setPadding(18, 14, 18, 14);
+
+        GradientDrawable fond = new GradientDrawable();
+        fond.setColor(Color.rgb(25, 27, 42));
+        fond.setCornerRadius(22);
+        fond.setStroke(2, Color.rgb(112, 72, 232));
+        panneau.setBackground(fond);
+
+        TextView titre = new TextView(this);
+        titre.setText("KEVIN PR SOCIAL");
+        titre.setTextColor(Color.WHITE);
+        titre.setTextSize(14);
+        titre.setPadding(4, 4, 4, 10);
+        panneau.addView(titre);
+
+        TextView statut = new TextView(this);
+        statut.setText("Panneau flottant actif");
+        statut.setTextColor(Color.rgb(190, 190, 210));
+        statut.setTextSize(12);
+        statut.setPadding(4, 2, 4, 10);
+        panneau.addView(statut);
+
+        Button pleinEcran = new Button(this);
+        pleinEcran.setText("PLEIN ÉCRAN");
+        panneau.addView(pleinEcran);
+
+        Button fermer = new Button(this);
+        fermer.setText("FERMER");
+        panneau.addView(fermer);
+
+        final WindowManager.LayoutParams params =
+                new WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                                : WindowManager.LayoutParams.TYPE_PHONE,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                        PixelFormat.TRANSLUCENT
+                );
+
+        params.gravity = Gravity.TOP | Gravity.START;
+        params.x = 20;
+        params.y = 120;
+
+        titre.setOnTouchListener(new View.OnTouchListener() {
+            private int departX, departY;
+            private float toucherX, toucherY;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        departX = params.x;
+                        departY = params.y;
+                        toucherX = event.getRawX();
+                        toucherY = event.getRawY();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        params.x = departX + (int) (event.getRawX() - toucherX);
+                        params.y = departY + (int) (event.getRawY() - toucherY);
+                        if (panneauFlottant != null) {
+                            fenetreFlottante.updateViewLayout(panneauFlottant, params);
+                        }
+                        return true;
+                }
+                return false;
+            }
+        });
+
+        pleinEcran.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                fermerPanneauFlottant();
+                Intent intent = new Intent(MainActivity.this, MainActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                startActivity(intent);
+            }
+        });
+
+        fermer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                fermerPanneauFlottant();
+            }
+        });
+
+        panneauFlottant = panneau;
+        try {
+            fenetreFlottante.addView(panneauFlottant, params);
+        } catch (Exception e) {
+            panneauFlottant = null;
+            afficherErreur("Impossible d'afficher le panneau : " + e.getMessage());
+        }
+    }
+
+    private void fermerPanneauFlottant() {
+        if (fenetreFlottante != null && panneauFlottant != null) {
+            try {
+                fenetreFlottante.removeView(panneauFlottant);
+            } catch (Exception ignored) {
+            }
+            panneauFlottant = null;
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        fermerPanneauFlottant();
+        super.onDestroy();
+    }
+
 }

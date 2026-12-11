@@ -33,6 +33,7 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 </div>
 <div class="card">
 <h3>📊 Tableau de bord</h3>
+<button onclick="if(window.Android && Android.activerModeFlottant) Android.activerModeFlottant(); else alert('Mode flottant disponible dans l’application Android.')" style="background:#7048e8;margin-bottom:14px">▣ MODE FLOTTANT</button>
 <div class="stat">État de connexion <span class="value" id="connectionStatus">En attente</span></div>
 <div class="stat">Tâches disponibles <span class="value" id="taskCount">0</span></div>
 <div class="stat">Likes réalisés <span class="value" id="likeDone">0</span></div>
