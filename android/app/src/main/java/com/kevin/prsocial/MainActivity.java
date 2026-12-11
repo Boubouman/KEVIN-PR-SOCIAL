@@ -280,6 +280,22 @@ public class MainActivity extends Activity {
         return html;
     }
 
+    private boolean serveurDejaActif() {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL("http://127.0.0.1:5000/health");
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setConnectTimeout(1000);
+            connection.setReadTimeout(1000);
+            connection.setRequestMethod("GET");
+            return connection.getResponseCode() == 200;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
     private void demarrerBackend(final String token) {
         if (backendLance) return;
         backendLance = true;
@@ -291,6 +307,10 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     try {
+                        if (serveurDejaActif()) {
+                            return;
+                        }
+
                         if (!Python.isStarted()) {
                             Python.start(new AndroidPlatform(getApplicationContext()));
                         }
