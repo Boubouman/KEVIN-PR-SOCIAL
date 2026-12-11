@@ -456,6 +456,7 @@ let travailActif = false;
 let commandeEnCours = false;
 let verificationTimer = null;
 let currentOrder = null;
+let verificationEnCours = false;
 
 function afficherEtatTravail(message) {
     const status = document.getElementById("workStatus");
@@ -555,7 +556,7 @@ async function prendreProchaineTache() {
     }
 }
 
-async function verifierTache() {
+async function verifierTacheInterne() {
     if (!currentOrder) return;
 
     afficherEtatTravail("Vérification de la tâche auprès de PR.SOCIAL...");
@@ -635,6 +636,17 @@ async function verifierTache() {
 
     } catch (error) {
         afficherEtatTravail("Erreur de vérification : " + error.message);
+    }
+}
+
+async function verifierTache() {
+    if (!currentOrder || verificationEnCours) return;
+
+    verificationEnCours = true;
+    try {
+        await verifierTacheInterne();
+    } finally {
+        verificationEnCours = false;
     }
 }
 
