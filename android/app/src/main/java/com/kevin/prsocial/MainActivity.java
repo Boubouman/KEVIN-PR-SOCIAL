@@ -438,6 +438,9 @@ public class MainActivity extends Activity {
     private View panneauFlottant;
     private TextView flottantStatut, flottantLikes, flottantFollows;
     private TextView flottantTerminees, flottantGains;
+    private TextView flottantDiagnosticRegistre;
+    private TextView flottantDiagnosticTotal;
+    private TextView flottantDiagnosticEtat;
     private GraphiqueFlottant graphiqueFlottant;
     private int nombreLikes = 0, nombreFollows = 0;
     private double gainsFlottants = 0;
@@ -493,6 +496,82 @@ public class MainActivity extends Activity {
                 graphiqueFlottant.setValeurs(enCours ? 1 : 0, enAttente ? 1 : 0, terminees);
             }
         });
+    }
+
+
+    private void actualiserDiagnosticFlottant() {
+        Thread diagnosticThread = new Thread(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL("http://127.0.0.1:5000/api/diagnostics");
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setConnectTimeout(2500);
+                connection.setReadTimeout(2500);
+                connection.setRequestMethod("GET");
+
+                int code = connection.getResponseCode();
+                java.io.InputStream flux = code >= 200 && code < 400
+                        ? connection.getInputStream()
+                        : connection.getErrorStream();
+
+                if (flux == null) throw new Exception("Réponse vide");
+
+                java.io.BufferedReader lecteur = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(flux, "UTF-8"));
+                StringBuilder contenu = new StringBuilder();
+                String ligne;
+                while ((ligne = lecteur.readLine()) != null) {
+                    contenu.append(ligne);
+                }
+                lecteur.close();
+
+                org.json.JSONObject data =
+                        new org.json.JSONObject(contenu.toString());
+
+                if (code != 200 || !data.optBoolean("ok", false)) {
+                    throw new Exception("Diagnostic indisponible");
+                }
+
+                String registre = data.optString("registry", "inconnu");
+                int total = data.optInt("total_records", 0);
+                int likes = data.optInt("likes", 0);
+                int follows = data.optInt("follows", 0);
+                double earned = data.optDouble("earned", 0);
+
+                runOnUiThread(() -> {
+                    if (flottantDiagnosticRegistre != null) {
+                        flottantDiagnosticRegistre.setText(
+                                "REGISTRE : " + registre);
+                    }
+                    if (flottantDiagnosticTotal != null) {
+                        flottantDiagnosticTotal.setText(
+                                "RÉCOMPENSES : " + total
+                                + "  (Likes " + likes
+                                + " / Abonnements " + follows + ")");
+                    }
+                    if (flottantDiagnosticEtat != null) {
+                        flottantDiagnosticEtat.setText(String.format(
+                                java.util.Locale.US,
+                                "DIAGNOSTIC : OK  |  Gains : $%.5f",
+                                earned));
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (flottantDiagnosticRegistre != null) {
+                        flottantDiagnosticRegistre.setText(
+                                "REGISTRE : Indisponible");
+                    }
+                    if (flottantDiagnosticEtat != null) {
+                        flottantDiagnosticEtat.setText(
+                                "DIAGNOSTIC : Erreur de lecture");
+                    }
+                });
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+        diagnosticThread.start();
     }
 
     private class GraphiqueFlottant extends View {
@@ -598,9 +677,18 @@ public class MainActivity extends Activity {
         flottantFollows = new TextView(this);
         flottantTerminees = new TextView(this);
         flottantGains = new TextView(this);
+        flottantDiagnosticRegistre = new TextView(this);
+        flottantDiagnosticTotal = new TextView(this);
+        flottantDiagnosticEtat = new TextView(this);
+
+        flottantDiagnosticRegistre.setText("REGISTRE : Vérification...");
+        flottantDiagnosticTotal.setText("RÉCOMPENSES : —");
+        flottantDiagnosticEtat.setText("DIAGNOSTIC : En attente");
 
         TextView[] lignes = {
-            flottantLikes, flottantFollows, flottantTerminees, flottantGains
+            flottantLikes, flottantFollows, flottantTerminees, flottantGains,
+            flottantDiagnosticRegistre, flottantDiagnosticTotal,
+            flottantDiagnosticEtat
         };
         for (TextView ligne : lignes) {
             ligne.setTextColor(Color.rgb(220, 228, 242));
@@ -737,6 +825,7 @@ public class MainActivity extends Activity {
             fenetreFlottante.addView(panneauFlottant, params);
             mettreAJourStatsFlottantes(nombreLikes, nombreFollows,
                     gainsFlottants, tacheEnCours, tacheEnAttente);
+            actualiserDiagnosticFlottant();
         } catch (Exception e) {
             panneauFlottant = null;
             afficherErreur("Impossible d'afficher le panneau : " + e.getMessage());
@@ -755,6 +844,9 @@ public class MainActivity extends Activity {
             flottantFollows = null;
             flottantTerminees = null;
             flottantGains = null;
+            flottantDiagnosticRegistre = null;
+            flottantDiagnosticTotal = null;
+            flottantDiagnosticEtat = null;
             graphiqueFlottant = null;
         }
     }

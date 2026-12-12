@@ -300,6 +300,53 @@ def get_rewards():
     })
 
 
+@app.get("/api/diagnostics")
+def diagnostics():
+    """Diagnostic local en lecture seule, sans données secrètes."""
+    with state_lock:
+        try:
+            data = json.loads(REWARDS_FILE.read_text(encoding="utf-8"))
+            records = data.get("records") if isinstance(data, dict) else None
+            if not isinstance(records, list):
+                raise ValueError("invalid_registry")
+            records = [r for r in records if isinstance(r, dict)]
+            valid = [
+                r for r in records
+                if r.get("action") in ("like", "follow")
+                and str(r.get("order_id") or "").strip()
+            ]
+            total = sum(
+                float(r.get("reward", 0) or 0)
+                for r in valid
+            )
+            return jsonify({
+                "ok": True,
+                "registry": "available",
+                "total_records": len(valid),
+                "likes": sum(r["action"] == "like" for r in valid),
+                "follows": sum(r["action"] == "follow" for r in valid),
+                "earned": round(total, 8),
+                "active_order": active_order is not None,
+                "worker_enabled": work_enabled
+            })
+        except FileNotFoundError:
+            return jsonify({
+                "ok": True,
+                "registry": "not_created",
+                "total_records": 0,
+                "likes": 0,
+                "follows": 0,
+                "earned": 0,
+                "active_order": active_order is not None,
+                "worker_enabled": work_enabled
+            })
+        except (OSError, ValueError, TypeError):
+            return jsonify({
+                "ok": False,
+                "registry": "unreadable_or_invalid"
+            }), 500
+
+
 @app.post("/api/work/start")
 def start_work():
     global work_enabled
