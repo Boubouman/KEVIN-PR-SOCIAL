@@ -106,6 +106,20 @@ function afficherStats() {
         stats.like + stats.follow;
     document.getElementById("earnedTotal").textContent =
         "$" + Number(stats.earned || 0).toFixed(5);
+    actualiserPanneauFlottant();
+}
+
+function actualiserPanneauFlottant() {
+    if (!window.Android ||
+        typeof Android.mettreAJourStatsFlottantes !== "function") return;
+
+    Android.mettreAJourStatsFlottantes(
+        Math.max(0, Math.floor(Number(stats.like) || 0)),
+        Math.max(0, Math.floor(Number(stats.follow) || 0)),
+        Math.max(0, Number(stats.earned) || 0),
+        Boolean(currentOrder),
+        Boolean(verificationEnAttente)
+    );
 }
 
 const HISTORY_KEY = "kevin_pr_social_history";
@@ -120,6 +134,92 @@ function lireHistorique() {
 }
 
 let historique = lireHistorique();
+
+const LEGACY_STATS_KEY = "kevin_pr_social_legacy_stats";
+const LEGACY_HISTORY_KEY = "kevin_pr_social_legacy_history";
+
+let baseStats = null;
+let baseHistory = [];
+
+function chargerBaseRecompenses() {
+    try {
+        let savedStats = localStorage.getItem(LEGACY_STATS_KEY);
+        if (!savedStats) {
+            savedStats = JSON.stringify(lireStats());
+            localStorage.setItem(LEGACY_STATS_KEY, savedStats);
+        }
+
+        let savedHistory = localStorage.getItem(LEGACY_HISTORY_KEY);
+        if (!savedHistory) {
+            savedHistory = JSON.stringify(lireHistorique());
+            localStorage.setItem(LEGACY_HISTORY_KEY, savedHistory);
+        }
+
+        const parsedStats = JSON.parse(savedStats);
+        baseStats = {
+            like: Math.max(0, Number(parsedStats.like) || 0),
+            follow: Math.max(0, Number(parsedStats.follow) || 0),
+            earned: Math.max(0, Number(parsedStats.earned) || 0)
+        };
+
+        const parsedHistory = JSON.parse(savedHistory);
+        baseHistory = Array.isArray(parsedHistory) ? parsedHistory : [];
+    } catch (e) {
+        baseStats = lireStats();
+        baseHistory = lireHistorique();
+    }
+}
+
+async function synchroniserRecompenses() {
+    try {
+        if (!baseStats) chargerBaseRecompenses();
+
+        const response = await fetch("/api/rewards");
+        const result = await response.json();
+
+        if (!response.ok || result.ok !== true ||
+            !Array.isArray(result.records)) {
+            throw new Error("Registre des récompenses indisponible.");
+        }
+
+        const records = result.records.filter(item =>
+            item && typeof item === "object" &&
+            (item.action === "like" || item.action === "follow")
+        );
+
+        const likes = records.filter(item => item.action === "like").length;
+        const follows = records.filter(item => item.action === "follow").length;
+        const earned = records.reduce((total, item) =>
+            total + Math.max(0, Number(item.reward) || 0), 0
+        );
+
+        stats = {
+            like: baseStats.like + likes,
+            follow: baseStats.follow + follows,
+            earned: baseStats.earned + earned
+        };
+
+        const serverHistory = records.map(item => ({
+            order_id: item.order_id,
+            action: item.action,
+            reward: item.reward,
+            account: item.account,
+            date: item.date
+        }));
+
+        historique = [...baseHistory, ...serverHistory]
+            .sort((a, b) => new Date(b.date) - new Date(a.date))
+            .slice(0, 100);
+
+        afficherStats();
+        afficherHistorique();
+        return true;
+    } catch (error) {
+        console.error("Synchronisation des récompenses :", error);
+        return false;
+    }
+}
+
 
 function afficherHistorique() {
     const list = document.getElementById("historyList");
@@ -166,8 +266,13 @@ function afficherHistorique() {
 
 function effacerHistorique() {
     if (!confirm("Effacer tout l'historique ? Les compteurs resteront inchangés.")) return;
+
     historique = [];
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(historique));
+    baseHistory = [];
+
+    localStorage.setItem(HISTORY_KEY, JSON.stringify([]));
+    localStorage.setItem(LEGACY_HISTORY_KEY, JSON.stringify([]));
+
     afficherHistorique();
 }
 
@@ -473,6 +578,7 @@ let commandeEnCours = false;
 let verificationTimer = null;
 let currentOrder = null;
 let verificationEnCours = false;
+let verificationEnAttente = false;
 
 function afficherEtatTravail(message) {
     const status = document.getElementById("workStatus");
@@ -487,6 +593,7 @@ function afficherEtatTravail(message) {
     stop.disabled = !travailActif;
     start.style.opacity = travailActif ? "0.5" : "1";
     stop.style.opacity = travailActif ? "1" : "0.5";
+    actualiserPanneauFlottant();
 }
 
 async function envoyerCommande(url) {
@@ -556,6 +663,7 @@ async function prendreProchaineTache() {
     try {
         const result = await envoyerCommande("/api/work/next");
         currentOrder = result.order;
+        verificationEnAttente = false;
 
         if (!currentOrder || !currentOrder.url) {
             throw new Error("Lien de tâche absent.");
@@ -582,6 +690,7 @@ async function verifierTacheInterne() {
         const result = await response.json();
 
         if (result.pending) {
+            verificationEnAttente = true;
             afficherEtatTravail(
                 "PR.SOCIAL vérifie encore ton action. Nouvelle vérification dans 15 secondes..."
             );
@@ -598,24 +707,11 @@ async function verifierTacheInterne() {
                 currentOrder.username || "Compte non identifié";
 
             currentOrder = null;
+            verificationEnAttente = false;
             clearTimeout(verificationTimer);
 
             if (action === "like" || action === "follow") {
-                stats[action]++;
-                stats.earned = Math.max(0, Number(stats.earned) || 0) + reward;
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
-
-                historique.unshift({
-                    action: action,
-                    date: new Date().toISOString(),
-                    reward: reward,
-                    account: account
-                });
-
-                historique = historique.slice(0, 100);
-                localStorage.setItem(HISTORY_KEY, JSON.stringify(historique));
-                afficherStats();
-                afficherHistorique();
+                await synchroniserRecompenses();
             }
 
             afficherEtatTravail(
@@ -636,6 +732,7 @@ async function verifierTacheInterne() {
             result.error === "no_active_order"
         ) {
             currentOrder = null;
+            verificationEnAttente = false;
             clearTimeout(verificationTimer);
 
             afficherEtatTravail(
@@ -683,6 +780,7 @@ async function restaurerEtatTravail() {
 
         travailActif = result.enabled === true;
         currentOrder = result.active_order || null;
+        verificationEnAttente = false;
 
         afficherEtatTravail(
             currentOrder
@@ -700,7 +798,7 @@ async function restaurerEtatTravail() {
     }
 }
 
-window.addEventListener("DOMContentLoaded", () => { restaurerEtatTravail(); afficherStats(); afficherHistorique(); chargerServices(); chargerComptes(); afficherTachesPerso(); });
+window.addEventListener("DOMContentLoaded", () => { restaurerEtatTravail(); afficherStats(); afficherHistorique(); synchroniserRecompenses(); chargerServices(); chargerComptes(); afficherTachesPerso(); });
 </script>
 
 </body>

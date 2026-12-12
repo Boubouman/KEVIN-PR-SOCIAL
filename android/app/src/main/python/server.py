@@ -2,6 +2,7 @@ import os
 import json
 from pathlib import Path
 from threading import Lock
+from datetime import datetime, timezone
 
 import requests
 from flask import Flask, jsonify, request, send_file
@@ -33,14 +34,77 @@ STATE_FILE = Path(os.environ.get(
     str(Path.home())
 )) / ".worker_state.json"
 
+REWARDS_FILE = STATE_FILE.with_name(".confirmed_rewards.json")
+
+
+def save_confirmed_reward(order, reward):
+    """Enregistre une récompense confirmée sans écraser un registre illisible."""
+    import math
+
+    order_id = str(order.get("order_id") or "").strip()
+    if not order_id:
+        return False
+
+    try:
+        amount = float(reward or 0)
+        if not math.isfinite(amount) or amount < 0:
+            return False
+    except (TypeError, ValueError):
+        return False
+
+    with state_lock:
+        try:
+            data = json.loads(REWARDS_FILE.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            data = {"records": []}
+        except (OSError, ValueError):
+            return False
+
+        if not isinstance(data, dict):
+            return False
+
+        records = data.get("records")
+        if not isinstance(records, list):
+            return False
+
+        if any(
+            isinstance(item, dict)
+            and str(item.get("order_id")) == order_id
+            for item in records
+        ):
+            return True
+
+        records.append({
+            "order_id": order_id,
+            "action": order.get("action", ""),
+            "account": order.get("account_identity", ""),
+            "reward": amount,
+            "date": datetime.now(timezone.utc).isoformat()
+        })
+
+        temporary_file = REWARDS_FILE.with_name(
+            ".confirmed_rewards.json.tmp"
+        )
+
+        try:
+            temporary_file.write_text(
+                json.dumps({"records": records}, ensure_ascii=False),
+                encoding="utf-8"
+            )
+            temporary_file.replace(REWARDS_FILE)
+            return True
+        except OSError:
+            return False
+
 
 def configure_android(data_dir, api_token, account_identity="kara.bed",
                      api_base="https://api.pr.social/api/v1", html_path=None):
     """Configuration transmise par l'application Android au démarrage."""
-    global STATE_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE
+    global STATE_FILE, REWARDS_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE
     private_dir = Path(data_dir)
     private_dir.mkdir(parents=True, exist_ok=True)
     STATE_FILE = private_dir / ".worker_state.json"
+    REWARDS_FILE = private_dir / ".confirmed_rewards.json"
     API_TOKEN = api_token or ""
     ACCOUNT_IDENTITY = account_identity or "kara.bed"
     API_BASE = (api_base or "https://api.pr.social/api/v1").rstrip("/")
@@ -75,7 +139,7 @@ def restore_worker_state():
         if not isinstance(state, dict):
             return
 
-        work_enabled = state.get("work_enabled") is True
+        work_enabled = False  # Redémarrage : reprise uniquement après action manuelle
 
         order = state.get("active_order")
         if isinstance(order, dict) and order.get("order_id") and order.get("url"):
@@ -185,6 +249,37 @@ def confirm_account():
         "status": status,
         "data": data
     }), status if status >= 400 else 200
+
+
+@app.get("/api/rewards")
+def get_rewards():
+    """Retourne le registre local des récompenses confirmées."""
+    with state_lock:
+        try:
+            data = json.loads(REWARDS_FILE.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            data = {"records": []}
+        except (OSError, ValueError):
+            return jsonify({
+                "ok": False,
+                "error": "rewards_registry_unreadable"
+            }), 500
+
+        if not isinstance(data, dict) or not isinstance(data.get("records"), list):
+            return jsonify({
+                "ok": False,
+                "error": "rewards_registry_invalid"
+            }), 500
+
+        records = [
+            item for item in data["records"]
+            if isinstance(item, dict)
+        ]
+
+    return jsonify({
+        "ok": True,
+        "records": records
+    })
 
 
 @app.post("/api/work/start")
@@ -401,17 +496,45 @@ def check_order():
                 "api": result
             })
 
+        reward = result.get("reward", 0)
+
+        # La récompense doit être enregistrée avant de supprimer la tâche.
+        if not save_confirmed_reward(order, reward):
+            return jsonify({
+                "ok": False,
+                "completed": False,
+                "error": "reward_save_failed",
+                "message": "Impossible d'enregistrer la récompense. La tâche est conservée."
+            }), 500
+
         with state_lock:
-            if active_order and active_order["order_id"] == order["order_id"]:
-                active_order = None
-                save_worker_state()
+            if not active_order or active_order.get("order_id") != order["order_id"]:
+                return jsonify({
+                    "ok": False,
+                    "completed": False,
+                    "error": "active_order_changed",
+                    "message": "La tâche active a changé. Le registre de récompenses a été conservé."
+                }), 409
+
+            previous_order = active_order
+            active_order = None
+
+            if not save_worker_state():
+                active_order = previous_order
+                return jsonify({
+                    "ok": False,
+                    "completed": False,
+                    "error": "worker_state_save_failed",
+                    "message": "La récompense est enregistrée, mais la tâche n'a pas pu être clôturée."
+                }), 500
 
         return jsonify({
             "ok": True,
             "completed": True,
             "pending": False,
-            "reward": result.get("reward", 0),
-            "message": "Tâche confirmée par PR.SOCIAL."
+            "order_id": order["order_id"],
+            "reward": reward,
+            "message": "Tâche confirmée et récompense enregistrée."
         })
 
     api_error = result.get("error", "check_not_confirmed")
@@ -419,9 +542,11 @@ def check_order():
     if api_error in ("order_not_taken", "account_not_linked",
                      "account_identity_invalid"):
         with state_lock:
-            if active_order and active_order["order_id"] == order["order_id"]:
+            if active_order and active_order.get("order_id") == order["order_id"]:
+                previous_order = active_order
                 active_order = None
-                save_worker_state()
+                if not save_worker_state():
+                    active_order = previous_order
 
     return jsonify({
         "ok": False,

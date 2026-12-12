@@ -3,6 +3,9 @@ package com.kevin.prsocial;
 import android.app.Activity;
 import android.graphics.PixelFormat;
 import android.graphics.Color;
+import android.graphics.RectF;
+import android.graphics.Paint;
+import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.provider.Settings;
@@ -426,27 +429,127 @@ public class MainActivity extends Activity {
 
     private WindowManager fenetreFlottante;
     private View panneauFlottant;
+    private TextView flottantStatut, flottantLikes, flottantFollows;
+    private TextView flottantTerminees, flottantGains;
+    private GraphiqueFlottant graphiqueFlottant;
+    private int nombreLikes = 0, nombreFollows = 0;
+    private double gainsFlottants = 0;
+    private boolean tacheEnCours = false, tacheEnAttente = false;
+
+    private int dp(float valeur) {
+        return (int) (valeur * getResources().getDisplayMetrics().density + 0.5f);
+    }
 
     @android.webkit.JavascriptInterface
     public void activerModeFlottant() {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                        && !Settings.canDrawOverlays(MainActivity.this)) {
-                    Intent intent = new Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:" + getPackageName())
-                    );
-                    startActivity(intent);
-                    Toast.makeText(MainActivity.this,
-                            "Autorise l'affichage par-dessus les autres applications.",
-                            Toast.LENGTH_LONG).show();
-                    return;
-                }
-                afficherPanneauFlottant();
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    && !Settings.canDrawOverlays(MainActivity.this)) {
+                Intent intent = new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())
+                );
+                startActivity(intent);
+                Toast.makeText(MainActivity.this,
+                        "Autorise l'affichage par-dessus les autres applications.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            afficherPanneauFlottant();
+        });
+    }
+
+    @android.webkit.JavascriptInterface
+    public void mettreAJourStatsFlottantes(
+            int likes, int follows, double earned,
+            boolean enCours, boolean enAttente) {
+        runOnUiThread(() -> {
+            nombreLikes = Math.max(0, likes);
+            nombreFollows = Math.max(0, follows);
+            gainsFlottants = Math.max(0, earned);
+            tacheEnCours = enCours;
+            tacheEnAttente = enAttente;
+
+            int terminees = nombreLikes + nombreFollows;
+            if (flottantLikes != null) flottantLikes.setText("❤️ Likes : " + nombreLikes);
+            if (flottantFollows != null) flottantFollows.setText("👤 Abonnements : " + nombreFollows);
+            if (flottantTerminees != null) flottantTerminees.setText("✓ Terminées : " + terminees);
+            if (flottantGains != null) flottantGains.setText(String.format(
+                    java.util.Locale.US, "💰 Gains : $%.5f", gainsFlottants));
+
+            if (flottantStatut != null) {
+                flottantStatut.setText(enAttente
+                        ? "EN ATTENTE DE VÉRIFICATION"
+                        : enCours ? "TÂCHE EN COURS" : "AUCUNE TÂCHE EN COURS");
+            }
+            if (graphiqueFlottant != null) {
+                graphiqueFlottant.setValeurs(enCours ? 1 : 0, enAttente ? 1 : 0, terminees);
             }
         });
+    }
+
+    private class GraphiqueFlottant extends View {
+        private final android.graphics.Paint peinture = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF cercle = new android.graphics.RectF();
+        private int enCours = 0, enAttente = 0, terminees = 0;
+
+        GraphiqueFlottant() {
+            super(MainActivity.this);
+        }
+
+        void setValeurs(int cours, int attente, int fini) {
+            enCours = cours;
+            enAttente = attente;
+            terminees = fini;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            float centreX = getWidth() / 2f;
+            float centreY = getHeight() / 2f;
+            float rayon = Math.min(getWidth(), getHeight()) * 0.36f;
+            cercle.set(centreX - rayon, centreY - rayon,
+                    centreX + rayon, centreY + rayon);
+
+            peinture.setStyle(android.graphics.Paint.Style.STROKE);
+            peinture.setStrokeWidth(dp(22));
+            peinture.setStrokeCap(android.graphics.Paint.Cap.BUTT);
+
+            int total = enCours + enAttente + terminees;
+            peinture.setColor(Color.rgb(65, 75, 95));
+            canvas.drawArc(cercle, 0, 360, false, peinture);
+
+            if (total > 0) {
+                float angle = -90;
+                int[] valeurs = {enCours, enAttente, terminees};
+                int[] couleurs = {
+                    Color.rgb(55, 160, 255),
+                    Color.rgb(255, 175, 65),
+                    Color.rgb(65, 215, 145)
+                };
+                for (int i = 0; i < valeurs.length; i++) {
+                    if (valeurs[i] <= 0) continue;
+                    float balayage = 360f * valeurs[i] / total;
+                    peinture.setColor(couleurs[i]);
+                    canvas.drawArc(cercle, angle, balayage, false, peinture);
+                    angle += balayage;
+                }
+            }
+
+            peinture.setStyle(android.graphics.Paint.Style.FILL);
+            peinture.setTextAlign(android.graphics.Paint.Align.CENTER);
+            peinture.setColor(Color.WHITE);
+            peinture.setTextSize(dp(25));
+            canvas.drawText(String.valueOf(terminees), centreX,
+                    centreY + dp(8), peinture);
+            peinture.setColor(Color.rgb(185, 195, 215));
+            peinture.setTextSize(dp(11));
+            canvas.drawText("TERMINÉES", centreX,
+                    centreY + dp(29), peinture);
+        }
     }
 
     private void afficherPanneauFlottant() {
@@ -456,50 +559,108 @@ public class MainActivity extends Activity {
 
         LinearLayout panneau = new LinearLayout(this);
         panneau.setOrientation(LinearLayout.VERTICAL);
-        panneau.setPadding(18, 14, 18, 14);
+        panneau.setPadding(dp(14), dp(12), dp(14), dp(10));
 
         GradientDrawable fond = new GradientDrawable();
-        fond.setColor(Color.rgb(25, 27, 42));
-        fond.setCornerRadius(22);
-        fond.setStroke(2, Color.rgb(112, 72, 232));
+        fond.setColor(Color.rgb(19, 26, 43));
+        fond.setCornerRadius(dp(20));
+        fond.setStroke(dp(2), Color.rgb(112, 72, 232));
         panneau.setBackground(fond);
 
         TextView titre = new TextView(this);
-        titre.setText("KEVIN PR SOCIAL");
+        titre.setText("KEVIN PR SOCIAL  ⋮  GRAPHIQUE");
         titre.setTextColor(Color.WHITE);
-        titre.setTextSize(14);
-        titre.setPadding(4, 4, 4, 10);
+        titre.setTextSize(15);
+        titre.setTypeface(null, android.graphics.Typeface.BOLD);
+        titre.setPadding(dp(4), dp(5), dp(4), dp(12));
         panneau.addView(titre);
 
-        TextView statut = new TextView(this);
-        statut.setText("Panneau flottant actif");
-        statut.setTextColor(Color.rgb(190, 190, 210));
-        statut.setTextSize(12);
-        statut.setPadding(4, 2, 4, 10);
-        panneau.addView(statut);
+        flottantStatut = new TextView(this);
+        flottantStatut.setText("Aucune tâche en cours");
+        flottantStatut.setTextColor(Color.rgb(255, 190, 90));
+        flottantStatut.setTextSize(11);
+        flottantStatut.setPadding(dp(4), dp(3), dp(4), dp(5));
+        panneau.addView(flottantStatut);
 
-        Button pleinEcran = new Button(this);
-        pleinEcran.setText("PLEIN ÉCRAN");
-        panneau.addView(pleinEcran);
+        graphiqueFlottant = new GraphiqueFlottant();
+        panneau.addView(graphiqueFlottant,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(175)));
 
-        Button fermer = new Button(this);
-        fermer.setText("FERMER");
-        panneau.addView(fermer);
+        flottantLikes = new TextView(this);
+        flottantFollows = new TextView(this);
+        flottantTerminees = new TextView(this);
+        flottantGains = new TextView(this);
+
+        TextView[] lignes = {
+            flottantLikes, flottantFollows, flottantTerminees, flottantGains
+        };
+        for (TextView ligne : lignes) {
+            ligne.setTextColor(Color.rgb(220, 228, 242));
+            ligne.setTextSize(12);
+            ligne.setPadding(dp(5), dp(3), dp(5), dp(3));
+            panneau.addView(ligne);
+        }
+
+        LinearLayout tailles = new LinearLayout(this);
+        tailles.setOrientation(LinearLayout.HORIZONTAL);
+        String[] noms = {"PETIT", "MOYEN", "GRAND"};
+        int[] largeurs = {285, 330, 370};
+        int[] hauteurs = {410, 480, 550};
 
         final WindowManager.LayoutParams params =
                 new WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.WRAP_CONTENT,
-                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        dp(330), dp(480),
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                                 : WindowManager.LayoutParams.TYPE_PHONE,
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                        PixelFormat.TRANSLUCENT
-                );
+                        PixelFormat.TRANSLUCENT);
 
         params.gravity = Gravity.TOP | Gravity.START;
-        params.x = 20;
-        params.y = 120;
+        params.x = dp(12);
+        params.y = dp(80);
+
+        for (int i = 0; i < noms.length; i++) {
+            final int index = i;
+            Button taille = new Button(this);
+            taille.setText(noms[i]);
+            taille.setTextSize(10);
+            tailles.addView(taille, new LinearLayout.LayoutParams(0,
+                    dp(43), 1));
+            taille.setOnClickListener(v -> {
+                int maxW = getResources().getDisplayMetrics().widthPixels - dp(20);
+                int maxH = getResources().getDisplayMetrics().heightPixels - dp(50);
+                params.width = Math.min(dp(largeurs[index]), maxW);
+                params.height = Math.min(dp(hauteurs[index]), maxH);
+                if (panneauFlottant != null) {
+                    fenetreFlottante.updateViewLayout(panneauFlottant, params);
+                }
+            });
+        }
+        panneau.addView(tailles);
+
+        LinearLayout commandes = new LinearLayout(this);
+        commandes.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button pleinEcran = new Button(this);
+        pleinEcran.setText("PLEIN ÉCRAN");
+        commandes.addView(pleinEcran, new LinearLayout.LayoutParams(0,
+                dp(48), 1));
+
+        Button fermer = new Button(this);
+        fermer.setText("FERMER");
+        commandes.addView(fermer, new LinearLayout.LayoutParams(0,
+                dp(48), 1));
+        panneau.addView(commandes);
+
+        TextView poignee = new TextView(this);
+        poignee.setText("↘  GLISSER POUR REDIMENSIONNER");
+        poignee.setTextColor(Color.rgb(175, 155, 255));
+        poignee.setTextSize(11);
+        poignee.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        poignee.setPadding(dp(5), dp(8), dp(5), dp(4));
+        panneau.addView(poignee);
 
         titre.setOnTouchListener(new View.OnTouchListener() {
             private int departX, departY;
@@ -507,45 +668,68 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onTouch(View view, MotionEvent event) {
-                switch (event.getAction()) {
-                    case MotionEvent.ACTION_DOWN:
-                        departX = params.x;
-                        departY = params.y;
-                        toucherX = event.getRawX();
-                        toucherY = event.getRawY();
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        params.x = departX + (int) (event.getRawX() - toucherX);
-                        params.y = departY + (int) (event.getRawY() - toucherY);
-                        if (panneauFlottant != null) {
-                            fenetreFlottante.updateViewLayout(panneauFlottant, params);
-                        }
-                        return true;
+                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    departX = params.x;
+                    departY = params.y;
+                    toucherX = event.getRawX();
+                    toucherY = event.getRawY();
+                    return true;
                 }
-                return false;
+                if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                    params.x = departX + (int) (event.getRawX() - toucherX);
+                    params.y = departY + (int) (event.getRawY() - toucherY);
+                    if (panneauFlottant != null) {
+                        fenetreFlottante.updateViewLayout(panneauFlottant, params);
+                    }
+                    return true;
+                }
+                return event.getAction() == MotionEvent.ACTION_UP;
             }
         });
 
-        pleinEcran.setOnClickListener(new View.OnClickListener() {
+        poignee.setOnTouchListener(new View.OnTouchListener() {
+            private int departW, departH;
+            private float toucherX, toucherY;
+
             @Override
-            public void onClick(View view) {
-                fermerPanneauFlottant();
-                Intent intent = new Intent(MainActivity.this, MainActivity.class);
-                intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                startActivity(intent);
+            public boolean onTouch(View view, MotionEvent event) {
+                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    departW = params.width;
+                    departH = params.height;
+                    toucherX = event.getRawX();
+                    toucherY = event.getRawY();
+                    return true;
+                }
+                if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                    int maxW = getResources().getDisplayMetrics().widthPixels - dp(20);
+                    int maxH = getResources().getDisplayMetrics().heightPixels - dp(50);
+                    params.width = Math.max(dp(260), Math.min(maxW,
+                            departW + (int) (event.getRawX() - toucherX)));
+                    params.height = Math.max(dp(360), Math.min(maxH,
+                            departH + (int) (event.getRawY() - toucherY)));
+                    if (panneauFlottant != null) {
+                        fenetreFlottante.updateViewLayout(panneauFlottant, params);
+                    }
+                    return true;
+                }
+                return event.getAction() == MotionEvent.ACTION_UP;
             }
         });
 
-        fermer.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                fermerPanneauFlottant();
-            }
+        pleinEcran.setOnClickListener(v -> {
+            fermerPanneauFlottant();
+            Intent intent = new Intent(MainActivity.this, MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(intent);
         });
+
+        fermer.setOnClickListener(v -> fermerPanneauFlottant());
 
         panneauFlottant = panneau;
         try {
             fenetreFlottante.addView(panneauFlottant, params);
+            mettreAJourStatsFlottantes(nombreLikes, nombreFollows,
+                    gainsFlottants, tacheEnCours, tacheEnAttente);
         } catch (Exception e) {
             panneauFlottant = null;
             afficherErreur("Impossible d'afficher le panneau : " + e.getMessage());
@@ -559,6 +743,12 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
             panneauFlottant = null;
+            flottantStatut = null;
+            flottantLikes = null;
+            flottantFollows = null;
+            flottantTerminees = null;
+            flottantGains = null;
+            graphiqueFlottant = null;
         }
     }
 
