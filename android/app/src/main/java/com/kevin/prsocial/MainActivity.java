@@ -492,9 +492,6 @@ public class MainActivity extends Activity {
                         ? "EN ATTENTE DE VÉRIFICATION"
                         : enCours ? "TÂCHE EN COURS" : "AUCUNE TÂCHE EN COURS");
             }
-            if (graphiqueFlottant != null) {
-                graphiqueFlottant.setValeurs(enCours ? 1 : 0, enAttente ? 1 : 0, terminees);
-            }
         });
     }
 
@@ -574,68 +571,202 @@ public class MainActivity extends Activity {
         diagnosticThread.start();
     }
 
+
+    private void actualiserRecompensesGraphique() {
+        Thread thread = new Thread(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL("http://127.0.0.1:5000/api/rewards");
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setConnectTimeout(3000);
+                connection.setReadTimeout(3000);
+                connection.setRequestMethod("GET");
+
+                if (connection.getResponseCode() != 200) {
+                    throw new Exception("Récompenses indisponibles");
+                }
+
+                java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(
+                                connection.getInputStream(), "UTF-8"));
+
+                StringBuilder contenu = new StringBuilder();
+                String ligne;
+                while ((ligne = reader.readLine()) != null) {
+                    contenu.append(ligne);
+                }
+                reader.close();
+
+                org.json.JSONObject json =
+                        new org.json.JSONObject(contenu.toString());
+
+                if (!json.optBoolean("ok", false)) {
+                    throw new Exception("Registre invalide");
+                }
+
+                org.json.JSONArray records = json.optJSONArray("records");
+                java.util.TreeMap<String, double[]> jours =
+                        new java.util.TreeMap<>();
+
+                if (records != null) {
+                    for (int i = 0; i < records.length(); i++) {
+                        org.json.JSONObject record = records.optJSONObject(i);
+                        if (record == null) continue;
+
+                        String date = record.optString("date", "");
+                        if (date.length() < 10) continue;
+
+                        double montant = record.optDouble("reward", -1);
+                        if (!Double.isFinite(montant) || montant < 0) continue;
+
+                        String jour = date.substring(0, 10);
+                        double[] bougie = jours.get(jour);
+
+                        if (bougie == null) {
+                            jours.put(jour, new double[]{
+                                    montant, montant, montant, montant
+                            });
+                        } else {
+                            bougie[1] = Math.max(bougie[1], montant);
+                            bougie[2] = Math.min(bougie[2], montant);
+                            bougie[3] = montant;
+                        }
+                    }
+                }
+
+                java.util.ArrayList<double[]> resultat =
+                        new java.util.ArrayList<>(jours.values());
+
+                runOnUiThread(() -> {
+                    if (graphiqueFlottant != null) {
+                        graphiqueFlottant.setBougies(resultat);
+                    }
+                });
+
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (graphiqueFlottant != null) {
+                        graphiqueFlottant.setBougies(
+                                new java.util.ArrayList<>());
+                    }
+                });
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+        thread.start();
+    }
+
     private class GraphiqueFlottant extends View {
-        private final android.graphics.Paint peinture = new android.graphics.Paint(
-                android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF cercle = new android.graphics.RectF();
-        private int enCours = 0, enAttente = 0, terminees = 0;
+        private final Paint peinture = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private java.util.ArrayList<double[]> bougies =
+                new java.util.ArrayList<>();
 
         GraphiqueFlottant() {
             super(MainActivity.this);
         }
 
-        void setValeurs(int cours, int attente, int fini) {
-            enCours = cours;
-            enAttente = attente;
-            terminees = fini;
+        void setBougies(java.util.ArrayList<double[]> valeurs) {
+            bougies = valeurs;
             invalidate();
         }
 
         @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
+        protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float centreX = getWidth() / 2f;
-            float centreY = getHeight() / 2f;
-            float rayon = Math.min(getWidth(), getHeight()) * 0.36f;
-            cercle.set(centreX - rayon, centreY - rayon,
-                    centreX + rayon, centreY + rayon);
 
-            peinture.setStyle(android.graphics.Paint.Style.STROKE);
-            peinture.setStrokeWidth(dp(22));
-            peinture.setStrokeCap(android.graphics.Paint.Cap.BUTT);
+            float gauche = dp(12);
+            float droite = getWidth() - dp(12);
+            float haut = dp(18);
+            float bas = getHeight() - dp(22);
 
-            int total = enCours + enAttente + terminees;
-            peinture.setColor(Color.rgb(65, 75, 95));
-            canvas.drawArc(cercle, 0, 360, false, peinture);
+            peinture.setStyle(Paint.Style.STROKE);
+            peinture.setStrokeWidth(dp(1));
+            peinture.setColor(Color.rgb(48, 61, 82));
 
-            if (total > 0) {
-                float angle = -90;
-                int[] valeurs = {enCours, enAttente, terminees};
-                int[] couleurs = {
-                    Color.rgb(55, 160, 255),
-                    Color.rgb(255, 175, 65),
-                    Color.rgb(65, 215, 145)
-                };
-                for (int i = 0; i < valeurs.length; i++) {
-                    if (valeurs[i] <= 0) continue;
-                    float balayage = 360f * valeurs[i] / total;
-                    peinture.setColor(couleurs[i]);
-                    canvas.drawArc(cercle, angle, balayage, false, peinture);
-                    angle += balayage;
-                }
+            for (int i = 0; i < 4; i++) {
+                float y = haut + (bas - haut) * i / 3f;
+                canvas.drawLine(gauche, y, droite, y, peinture);
             }
 
-            peinture.setStyle(android.graphics.Paint.Style.FILL);
-            peinture.setTextAlign(android.graphics.Paint.Align.CENTER);
-            peinture.setColor(Color.WHITE);
-            peinture.setTextSize(dp(25));
-            canvas.drawText(String.valueOf(terminees), centreX,
-                    centreY + dp(8), peinture);
-            peinture.setColor(Color.rgb(185, 195, 215));
-            peinture.setTextSize(dp(11));
-            canvas.drawText("TERMINÉES", centreX,
-                    centreY + dp(29), peinture);
+            peinture.setStyle(Paint.Style.FILL);
+            peinture.setTextSize(dp(10));
+            peinture.setColor(Color.rgb(180, 193, 215));
+            peinture.setTextAlign(Paint.Align.LEFT);
+
+            canvas.drawText("RÉCOMPENSES / JOUR",
+                    gauche, dp(12), peinture);
+
+            if (bougies.isEmpty()) {
+                peinture.setTextAlign(Paint.Align.CENTER);
+                peinture.setTextSize(dp(12));
+                canvas.drawText("En attente de récompenses confirmées",
+                        getWidth() / 2f, getHeight() / 2f, peinture);
+                return;
+            }
+
+            double minimum = Double.MAX_VALUE;
+            double maximum = -Double.MAX_VALUE;
+
+            for (double[] b : bougies) {
+                minimum = Math.min(minimum, b[2]);
+                maximum = Math.max(maximum, b[1]);
+            }
+
+            if (maximum == minimum) {
+                maximum += 0.00001;
+                minimum = Math.max(0, minimum - 0.00001);
+            }
+
+            final double min = minimum;
+            final double amplitude = maximum - minimum;
+
+            float zone = droite - gauche;
+            float largeur = Math.max(dp(3),
+                    Math.min(dp(12), zone / (bougies.size() * 2f)));
+            float pas = zone / bougies.size();
+
+            for (int i = 0; i < bougies.size(); i++) {
+                double[] b = bougies.get(i);
+                float x = gauche + pas * (i + 0.5f);
+
+                float yHaut = bas - (float)
+                        ((b[1] - min) / amplitude) * (bas - haut);
+                float yBas = bas - (float)
+                        ((b[2] - min) / amplitude) * (bas - haut);
+                float yOuverture = bas - (float)
+                        ((b[0] - min) / amplitude) * (bas - haut);
+                float yCloture = bas - (float)
+                        ((b[3] - min) / amplitude) * (bas - haut);
+
+                boolean hausse = b[3] >= b[0];
+                int couleur = hausse
+                        ? Color.rgb(38, 210, 139)
+                        : Color.rgb(239, 83, 100);
+
+                peinture.setColor(couleur);
+                peinture.setStrokeWidth(dp(1.5f));
+                peinture.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(x, yHaut, x, yBas, peinture);
+
+                peinture.setStyle(Paint.Style.FILL);
+                float corpsHaut = Math.min(yOuverture, yCloture);
+                float corpsBas = Math.max(yOuverture, yCloture);
+
+                if (corpsBas - corpsHaut < dp(2)) {
+                    corpsBas = corpsHaut + dp(2);
+                }
+
+                canvas.drawRect(
+                        x - largeur / 2f, corpsHaut,
+                        x + largeur / 2f, corpsBas, peinture);
+            }
         }
+    }
+
+    private String nomsTaille(int index) {
+        String[] noms = {"Petit", "Moyen", "Grand"};
+        return noms[index];
     }
 
     private void afficherPanneauFlottant() {
@@ -699,13 +830,13 @@ public class MainActivity extends Activity {
 
         LinearLayout tailles = new LinearLayout(this);
         tailles.setOrientation(LinearLayout.HORIZONTAL);
-        String[] noms = {"PETIT", "MOYEN", "GRAND"};
+        String[] icones = {"−", "□", "▣"};
         int[] largeurs = {285, 330, 370};
         int[] hauteurs = {410, 480, 550};
 
         final WindowManager.LayoutParams params =
                 new WindowManager.LayoutParams(
-                        dp(330), dp(480),
+                        dp(330), dp(550),
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                                 : WindowManager.LayoutParams.TYPE_PHONE,
@@ -716,11 +847,13 @@ public class MainActivity extends Activity {
         params.x = dp(12);
         params.y = dp(80);
 
-        for (int i = 0; i < noms.length; i++) {
+        for (int i = 0; i < icones.length; i++) {
             final int index = i;
             Button taille = new Button(this);
-            taille.setText(noms[i]);
-            taille.setTextSize(10);
+            taille.setText(icones[i]);
+            taille.setContentDescription(nomsTaille(index));
+            taille.setTextSize(22);
+            taille.setAllCaps(false);
             tailles.addView(taille, new LinearLayout.LayoutParams(0,
                     dp(43), 1));
             taille.setOnClickListener(v -> {
@@ -739,12 +872,19 @@ public class MainActivity extends Activity {
         commandes.setOrientation(LinearLayout.HORIZONTAL);
 
         Button pleinEcran = new Button(this);
-        pleinEcran.setText("PLEIN ÉCRAN");
+        pleinEcran.setText("⛶");
+        pleinEcran.setContentDescription("Plein écran");
+        pleinEcran.setTextSize(25);
+        pleinEcran.setAllCaps(false);
         commandes.addView(pleinEcran, new LinearLayout.LayoutParams(0,
                 dp(48), 1));
 
         Button fermer = new Button(this);
-        fermer.setText("FERMER");
+        fermer.setText("×");
+        fermer.setContentDescription("Fermer");
+        fermer.setTextSize(28);
+        fermer.setTextColor(Color.rgb(239, 83, 100));
+        fermer.setAllCaps(false);
         commandes.addView(fermer, new LinearLayout.LayoutParams(0,
                 dp(48), 1));
         panneau.addView(commandes);
@@ -826,6 +966,7 @@ public class MainActivity extends Activity {
             mettreAJourStatsFlottantes(nombreLikes, nombreFollows,
                     gainsFlottants, tacheEnCours, tacheEnAttente);
             actualiserDiagnosticFlottant();
+            actualiserRecompensesGraphique();
         } catch (Exception e) {
             panneauFlottant = null;
             afficherErreur("Impossible d'afficher le panneau : " + e.getMessage());
