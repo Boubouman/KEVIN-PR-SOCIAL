@@ -35,7 +35,10 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <h3>📊 Tableau de bord</h3>
 <button onclick="if(window.Android && Android.activerModeFlottant) Android.activerModeFlottant(); else alert('Mode flottant disponible dans l’application Android.')" style="background:#7048e8;margin-bottom:14px">▣ MODE FLOTTANT</button>
 <div class="stat">État de connexion <span class="value" id="connectionStatus">En attente</span></div>
-<div class="stat">Tâches disponibles <span class="value" id="taskCount">0</span></div>
+<div class="stat">Commandes disponibles <span class="value" id="taskCount">0</span></div>
+<div class="stat">Actions restantes <span class="value" id="actionsRemaining">0</span></div>
+<div class="stat">Follow restantes <span class="value" id="followRemaining">0</span></div>
+<div class="stat">Like restantes <span class="value" id="likeRemaining">0</span></div>
 <div class="stat">Likes réalisés <span class="value" id="likeDone">0</span></div>
 <div class="stat">Abonnements réalisés <span class="value" id="followDone">0</span></div>
 <div class="stat">Actions suivies <span class="value" id="totalDone">0</span></div>
@@ -379,11 +382,40 @@ async function chargerServices() {
             (sum, service) => sum + Number(service.available || 0), 0
         );
 
+        const actions = services.reduce((sum, service) => {
+            const rates = Array.isArray(service.rates) ? service.rates : [];
+            const serviceActions = rates.reduce(
+                (rateSum, rate) => rateSum + Number(rate.actions || 0), 0
+            );
+            return sum + serviceActions;
+        }, 0);
+
+        const follow = services
+            .filter(service => service.action === "follow")
+            .reduce((sum, service) => sum + (Array.isArray(service.rates)
+                ? service.rates.reduce((n, rate) => n + Number(rate.actions || 0), 0)
+                : 0), 0);
+
+        const likes = services
+            .filter(service => service.action === "like")
+            .reduce((sum, service) => sum + (Array.isArray(service.rates)
+                ? service.rates.reduce((n, rate) => n + Number(rate.actions || 0), 0)
+                : 0), 0);
+
         count.textContent = total;
+        document.getElementById("actionsRemaining").textContent = actions.toLocaleString("fr-FR");
+        document.getElementById("followRemaining").textContent = follow.toLocaleString("fr-FR");
+        document.getElementById("likeRemaining").textContent = likes.toLocaleString("fr-FR");
         status.textContent = "Connecté";
         afficherServices(services);
     } catch (error) {
         status.textContent = "Erreur";
+
+        document.getElementById("taskCount").textContent = "0";
+        document.getElementById("actionsRemaining").textContent = "0";
+        document.getElementById("followRemaining").textContent = "0";
+        document.getElementById("likeRemaining").textContent = "0";
+
         list.textContent = "Connexion impossible : " + error.message;
     }
 }
@@ -597,7 +629,7 @@ async function confirmerCompteInstagram() {
         'button[onclick="confirmerCompteInstagram()"]'
     );
 
-    message.textContent = "Demande de confirmation auprès de PR.SOCIAL...";
+    message.textContent = "Vérification de tous les comptes auprès de PR.SOCIAL...";
     if (button) button.disabled = true;
 
     try {
@@ -611,50 +643,81 @@ async function confirmerCompteInstagram() {
         }
 
         const data = result.data || {};
-        const accounts = data.accounts || [];
-        const account = accounts.find(item =>
-            String(item.username || "").replace(/^@/, "").toLowerCase() ===
-            "kara.bed"
-        ) || accounts[0];
+        const accounts = Array.isArray(data.accounts) ? data.accounts : [];
 
-        if (!account) {
-            message.textContent = data.not_linked
-                ? "Le compte Instagram n'est pas associé à cette clé API."
+        message.replaceChildren();
+
+        if (!accounts.length) {
+            const p = document.createElement("p");
+            p.textContent = data.required === false
+                ? "✓ Aucun compte ne nécessite une confirmation actuellement."
                 : "PR.SOCIAL n'a retourné aucun compte à confirmer.";
-            return;
-        }
+            message.appendChild(p);
 
-        const state = String(account.state || "none").toLowerCase();
+            if (data.not_linked) {
+                const detail = document.createElement("p");
+                detail.textContent = "Comptes non associés : " +
+                    (Array.isArray(data.not_linked)
+                        ? data.not_linked.join(", ")
+                        : data.not_linked);
+                message.appendChild(detail);
+            }
 
-        if (state === "confirmed") {
-            message.textContent = "✓ Compte Instagram confirmé par PR.SOCIAL !";
             chargerComptes();
             return;
         }
 
-        if (state === "waiting" && account.post_url) {
-            message.textContent =
-                "Publication de confirmation reçue. Ouvre Instagram et fais le J’aime manuellement.";
-            window.location.href = account.post_url;
-            return;
-        }
+        const titre = document.createElement("p");
+        titre.textContent = "État des confirmations :";
+        message.appendChild(titre);
 
-        if (state === "checking") {
-            message.textContent =
-                "Ton J’aime est en cours de vérification par PR.SOCIAL. Réessaie dans " +
-                (account.retry_after || 60) + " secondes.";
-            return;
-        }
+        accounts.forEach(account => {
+            const username = String(
+                account.username || "Compte Instagram"
+            ).replace(/^@/, "");
 
-        if (state === "failed") {
-            message.textContent =
-                "La confirmation précédente a échoué. Réessaie lorsque PR.SOCIAL le permettra.";
-            return;
-        }
+            const state = String(account.state || "none").toLowerCase();
 
-        message.textContent =
-            "Confirmation en attente. PR.SOCIAL n'a pas encore fourni de publication. " +
-            "Réessaie dans " + (account.retry_after || 60) + " secondes.";
+            const card = document.createElement("div");
+            card.style.padding = "10px";
+            card.style.marginBottom = "8px";
+            card.style.border = "1px solid #34465e";
+            card.style.borderRadius = "8px";
+
+            const name = document.createElement("strong");
+            name.textContent = "@" + username;
+            card.appendChild(name);
+
+            const detail = document.createElement("p");
+            detail.style.margin = "6px 0";
+            const labels = {
+                confirmed: "✓ Compte confirmé",
+                waiting: "En attente d'une action sur Instagram",
+                checking: "Vérification en cours",
+                failed: "La confirmation précédente a échoué",
+                none: "Confirmation nécessaire"
+            };
+
+            detail.textContent = labels[state] || "État : " + state;
+            if (account.retry_after && state !== "confirmed") {
+                detail.textContent +=
+                    " — Réessaie dans " + account.retry_after + " secondes.";
+            }
+            card.appendChild(detail);
+
+            if (state === "waiting" && account.post_url) {
+                const link = document.createElement("a");
+                link.href = account.post_url;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.textContent = "Ouvrir la publication de confirmation";
+                card.appendChild(link);
+            }
+
+            message.appendChild(card);
+        });
+
+        chargerComptes();
 
     } catch (error) {
         message.textContent = "Erreur : " + error.message;
