@@ -40,6 +40,7 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div class="stat">Abonnements réalisés <span class="value" id="followDone">0</span></div>
 <div class="stat">Actions suivies <span class="value" id="totalDone">0</span></div>
 <div class="stat">💰 Argent gagné <span class="value" id="earnedTotal">$0.00000</span></div>
+<div class="stat">Synchronisation des récompenses <span class="value" id="rewardSyncStatus">En attente</span></div>
 </div>
 <div class="card">
 <h3>⚡ Contrôle du travail automatique</h3>
@@ -99,14 +100,23 @@ function lireStats() {
 }
 
 let stats = lireStats();
+let recompensesSynchronisees = false;
+
+function afficherEtatSynchronisation(message, couleur) {
+    const element = document.getElementById("rewardSyncStatus");
+    if (!element) return;
+    element.textContent = message;
+    element.style.color = couleur;
+}
 
 function afficherStats() {
-    document.getElementById("likeDone").textContent = stats.like;
-    document.getElementById("followDone").textContent = stats.follow;
+    const valeur = recompensesSynchronisees;
+    document.getElementById("likeDone").textContent = valeur ? stats.like : "—";
+    document.getElementById("followDone").textContent = valeur ? stats.follow : "—";
     document.getElementById("totalDone").textContent =
-        stats.like + stats.follow;
+        valeur ? stats.like + stats.follow : "—";
     document.getElementById("earnedTotal").textContent =
-        "$" + Number(stats.earned || 0).toFixed(5);
+        valeur ? "$" + Number(stats.earned || 0).toFixed(5) : "—";
     actualiserPanneauFlottant();
 }
 
@@ -172,9 +182,8 @@ function chargerBaseRecompenses() {
 }
 
 async function synchroniserRecompenses() {
+    afficherEtatSynchronisation("Synchronisation...", "#f0c674");
     try {
-        if (!baseStats) chargerBaseRecompenses();
-
         const response = await fetch("/api/rewards");
         const result = await response.json();
 
@@ -183,44 +192,52 @@ async function synchroniserRecompenses() {
             throw new Error("Registre des récompenses indisponible.");
         }
 
-        const records = result.records.filter(item =>
-            item && typeof item === "object" &&
-            (item.action === "like" || item.action === "follow")
-        );
+        const confirmed = new Map();
 
-        const likes = records.filter(item => item.action === "like").length;
-        const follows = records.filter(item => item.action === "follow").length;
-        const earned = records.reduce((total, item) =>
-            total + Math.max(0, Number(item.reward) || 0), 0
-        );
+        result.records.forEach(item => {
+            if (!item || typeof item !== "object") return;
+            if (item.action !== "like" && item.action !== "follow") return;
+
+            const orderId = String(item.order_id || "").trim();
+            if (!orderId || confirmed.has(orderId)) return;
+
+            const reward = Number(item.reward);
+            if (!Number.isFinite(reward) || reward < 0) return;
+
+            confirmed.set(orderId, {
+                order_id: orderId,
+                action: item.action,
+                reward,
+                account: item.account || "",
+                date: item.date || ""
+            });
+        });
+
+        const records = Array.from(confirmed.values());
 
         stats = {
-            like: baseStats.like + likes,
-            follow: baseStats.follow + follows,
-            earned: baseStats.earned + earned
+            like: records.filter(item => item.action === "like").length,
+            follow: records.filter(item => item.action === "follow").length,
+            earned: records.reduce((total, item) => total + item.reward, 0)
         };
 
-        const serverHistory = records.map(item => ({
-            order_id: item.order_id,
-            action: item.action,
-            reward: item.reward,
-            account: item.account,
-            date: item.date
-        }));
-
-        historique = [...baseHistory, ...serverHistory]
+        historique = records
             .sort((a, b) => new Date(b.date) - new Date(a.date))
             .slice(0, 100);
 
+        recompensesSynchronisees = true;
+        afficherEtatSynchronisation("Synchronisé", "#43df91");
         afficherStats();
         afficherHistorique();
         return true;
     } catch (error) {
+        recompensesSynchronisees = false;
+        afficherEtatSynchronisation("Indisponible", "#ff7185");
+        afficherStats();
         console.error("Synchronisation des récompenses :", error);
         return false;
     }
 }
-
 
 function afficherHistorique() {
     const list = document.getElementById("historyList");
@@ -266,7 +283,7 @@ function afficherHistorique() {
 }
 
 function effacerHistorique() {
-    if (!confirm("Effacer tout l'historique ? Les compteurs resteront inchangés.")) return;
+    if (!confirm("Effacer l'historique local ? Les récompenses confirmées sur le serveur resteront visibles.")) return;
 
     historique = [];
     baseHistory = [];
