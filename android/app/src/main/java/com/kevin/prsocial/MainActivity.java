@@ -95,32 +95,39 @@ public class MainActivity extends Activity {
     private boolean gererNavigation(String url) {
         Uri uri = Uri.parse(url);
         String scheme = uri.getScheme();
+        String host = uri.getHost();
+
+        if (scheme == null || host == null) {
+            return true;
+        }
+
+        if ("http".equalsIgnoreCase(scheme)
+                && "127.0.0.1".equals(host)
+                && uri.getPort() == 5000) {
+            return false;
+        }
+
+        if ("https".equalsIgnoreCase(scheme)
+                && ("instagram.com".equalsIgnoreCase(host)
+                || host.toLowerCase().endsWith(".instagram.com"))) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                retourInstagram = true;
+            } catch (Exception ignored) {
+            }
+            return true;
+        }
 
         if ("http".equalsIgnoreCase(scheme)
                 || "https".equalsIgnoreCase(scheme)) {
-            String host = uri.getHost();
-            if (host != null) {
-                host = host.toLowerCase();
-                if (host.equals("instagram.com")
-                        || host.endsWith(".instagram.com")) {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                        retourInstagram = true;
-                        return true;
-                    } catch (Exception e) {
-                        return false;
-                    }
-                }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (Exception ignored) {
             }
-            return false;
+            return true;
         }
 
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, uri));
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+        return true;
     }
 
     private SecretKey obtenirCle() throws Exception {

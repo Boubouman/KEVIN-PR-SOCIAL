@@ -324,7 +324,13 @@ function afficherServices(services) {
 
         row.appendChild(details);
 
-
+        const openButton = document.createElement("button");
+        openButton.textContent = "📱 Ouvrir Instagram";
+        openButton.style.cssText = "margin-top:12px;background:#7048e8";
+        openButton.onclick = () => {
+            window.location.href = "https://www.instagram.com/";
+        };
+        row.appendChild(openButton);
 
         list.appendChild(row);
     });
