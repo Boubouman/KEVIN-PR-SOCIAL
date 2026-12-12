@@ -56,6 +56,13 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 </div>
 <div class="card">
 <h3>📸 Mes comptes Instagram associés</h3>
+<div style="margin:14px 0;padding:14px;border:1px solid #34465e;border-radius:12px">
+<label for="newInstagramAccounts" style="display:block;margin-bottom:8px">＋ Associer plusieurs comptes Instagram</label>
+<textarea id="newInstagramAccounts" rows="4" placeholder="nom_compte1&#10;@nom_compte2&#10;nom_compte3" style="width:100%;box-sizing:border-box;padding:12px;border-radius:8px;margin-bottom:10px"></textarea>
+<p style="color:#a8b7cc;font-size:13px">Entre un nom par ligne, ou sépare les noms par des virgules.</p>
+<button id="addInstagramAccountsButton" onclick="ajouterComptesInstagram()" style="background:#168b55">＋ ASSOCIER MES COMPTES</button>
+<div id="addInstagramAccountsMessage" style="white-space:pre-line;color:#a8b7cc;margin-top:12px"></div>
+</div>
 <div id="accountList" style="white-space:pre-line;color:#54b2ff;margin:15px 0">Chargement des comptes...</div>
 <div id="accountPagination" style="margin:15px 0;text-align:center"></div>
 <button onclick="chargerComptes()">Actualiser les comptes</button>
@@ -511,6 +518,76 @@ async function chargerComptes(page = comptesPage) {
         list.textContent =
             "Impossible de charger les comptes : " + error.message;
         pagination.replaceChildren();
+    }
+}
+
+
+async function ajouterComptesInstagram() {
+    const input = document.getElementById("newInstagramAccounts");
+    const message = document.getElementById("addInstagramAccountsMessage");
+    const button = document.getElementById("addInstagramAccountsButton");
+
+    const usernames = input.value
+        .split(/[\n,;]+/)
+        .map(name => name.trim().replace(/^@+/, ""))
+        .filter(Boolean);
+
+    const uniques = [...new Set(usernames)];
+
+    if (!uniques.length) {
+        message.textContent = "Entre au moins un nom Instagram.";
+        return;
+    }
+
+    if (uniques.length > 1000) {
+        message.textContent = "Maximum 1000 noms par demande.";
+        return;
+    }
+
+    button.disabled = true;
+    message.textContent = "Association des comptes en cours...";
+
+    try {
+        const response = await fetch("/api/accounts/add", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({usernames: uniques})
+        });
+
+        const result = await response.json();
+        const data = result.data || {};
+
+        if (!response.ok || result.ok !== true) {
+            throw new Error(
+                data.error || result.error || "Association impossible"
+            );
+        }
+
+        const lines = ["Réponse PR.SOCIAL reçue."];
+
+        for (const key of [
+            "added",
+            "reactivated",
+            "already_yours",
+            "taken",
+            "invalid",
+            "limit_reached",
+            "total_active",
+            "max_accounts"
+        ]) {
+            if (data[key] !== undefined) {
+                lines.push(key + " : " + JSON.stringify(data[key]));
+            }
+        }
+
+        message.textContent = lines.join("\n");
+        input.value = "";
+        await chargerComptes(1);
+
+    } catch (error) {
+        message.textContent = "Erreur : " + error.message;
+    } finally {
+        button.disabled = false;
     }
 }
 

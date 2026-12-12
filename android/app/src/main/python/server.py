@@ -253,6 +253,61 @@ def accounts():
     }), status if status >= 400 else 200
 
 
+
+@app.post("/api/accounts/add")
+def add_accounts():
+    if not API_TOKEN:
+        return jsonify({"ok": False, "error": "api_token_not_configured"}), 503
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "invalid_json_body"}), 400
+
+    usernames = body.get("usernames")
+    if isinstance(usernames, str):
+        usernames = usernames.replace(",", "\\n").splitlines()
+
+    if not isinstance(usernames, list):
+        return jsonify({"ok": False, "error": "usernames_must_be_a_list"}), 400
+
+    cleaned = []
+    for username in usernames:
+        if not isinstance(username, str):
+            continue
+        name = username.strip().lstrip("@")
+        if name and name not in cleaned:
+            cleaned.append(name)
+
+    if not cleaned:
+        return jsonify({"ok": False, "error": "no_valid_usernames"}), 400
+
+    if len(cleaned) > 1000:
+        return jsonify({"ok": False, "error": "maximum_1000_usernames_per_request"}), 400
+
+    try:
+        response = requests.post(
+            f"{API_BASE}/accounts/add",
+            params={"api_token": API_TOKEN},
+            json={"platform": "instagram", "usernames": cleaned},
+            timeout=30
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            return jsonify({"ok": False, "error": "invalid_api_response"}), 502
+
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "error": "invalid_api_response"}), 502
+
+        return jsonify({
+            "ok": response.status_code < 400 and not data.get("error"),
+            "status": response.status_code,
+            "data": data
+        }), response.status_code if response.status_code >= 400 else 200
+
+    except requests.RequestException:
+        return jsonify({"ok": False, "error": "prsocial_connection_failed"}), 502
+
 @app.get("/api/accounts/confirm")
 def confirm_account():
     data, error, status = api_get("accounts/confirm", {
