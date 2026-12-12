@@ -56,6 +56,7 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div class="card">
 <h3>📸 Mes comptes Instagram associés</h3>
 <div id="accountList" style="white-space:pre-line;color:#54b2ff;margin:15px 0">Chargement des comptes...</div>
+<div id="accountPagination" style="margin:15px 0;text-align:center"></div>
 <button onclick="chargerComptes()">Actualiser les comptes</button>
 <button onclick="confirmerCompteInstagram()" style="background:#168b55;margin-top:10px">✓ CONFIRMER MON COMPTE INSTAGRAM</button>
 <div id="confirmationMessage" style="color:#a8b7cc;margin-top:12px"></div>
@@ -357,26 +358,79 @@ async function chargerServices() {
     }
 }
 
-async function chargerComptes() {
+let comptesPage = 1;
+const comptesLimit = 100;
+
+async function chargerComptes(page = comptesPage) {
     const list = document.getElementById("accountList");
+    const pagination = document.getElementById("accountPagination");
+
+    comptesPage = Math.max(1, Number(page) || 1);
     list.textContent = "Chargement des comptes...";
+    pagination.replaceChildren();
 
     try {
-        const response = await fetch("/api/accounts");
+        const response = await fetch(
+            `/api/accounts?page=${comptesPage}&limit=${comptesLimit}`
+        );
         const result = await response.json();
 
-        if (!response.ok || result.ok !== true || result.data?.error) {
-            throw new Error(result.data?.error || result.error || "Erreur API");
+        const data = result.data || {};
+
+        if (!response.ok || result.ok !== true || data.error || result.error) {
+            throw new Error(
+                data.error || result.error || "Erreur API"
+            );
         }
 
-        const accounts = result.data?.accounts || [];
+        const accounts = Array.isArray(data.accounts)
+            ? data.accounts
+            : [];
+
+        const totalValue = Number(data.total);
+        const hasTotal = data.total !== undefined &&
+            data.total !== null &&
+            Number.isFinite(totalValue) &&
+            totalValue >= 0;
+
+        const total = hasTotal ? totalValue : null;
+
+        const apiPage = Number(data.page);
+        if (Number.isInteger(apiPage) && apiPage > 0) {
+            comptesPage = apiPage;
+        }
+
+        const totalPages = hasTotal
+            ? Math.max(1, Math.ceil(total / comptesLimit))
+            : null;
+
+        const info = document.createElement("p");
+        info.textContent = hasTotal
+            ? "Page " + comptesPage + " / " + totalPages +
+              " — " + total + " compte(s) au total"
+            : "Page " + comptesPage + " — " +
+              accounts.length + " compte(s) affiché(s)";
+        pagination.appendChild(info);
+
+        const previous = document.createElement("button");
+        previous.textContent = "← Précédent";
+        previous.disabled = comptesPage <= 1;
+        previous.onclick = () => chargerComptes(comptesPage - 1);
+
+        const next = document.createElement("button");
+        next.textContent = "Suivant →";
+        next.disabled = hasTotal
+            ? comptesPage >= totalPages
+            : accounts.length < comptesLimit;
+        next.onclick = () => chargerComptes(comptesPage + 1);
+
+        pagination.append(previous, next);
+        list.replaceChildren();
 
         if (!accounts.length) {
-            list.textContent = "Aucun compte Instagram associé.";
+            list.textContent = "Aucun compte sur cette page.";
             return;
         }
-
-        list.replaceChildren();
 
         accounts.forEach(account => {
             const card = document.createElement("div");
@@ -385,28 +439,57 @@ async function chargerComptes() {
             card.style.border = "1px solid #34465e";
             card.style.borderRadius = "10px";
 
-            const username = account.username || account.account_identity || account.identity || "Compte Instagram";
-            const status = account.status || "Inconnu";
-            const verification = account.check_status || "Non renseigné";
-            const completed = Number(account.tasks_completed || 0);
+            const username = account.username ||
+                account.account_identity ||
+                account.identity ||
+                "Compte Instagram";
+
+            const title = document.createElement("strong");
+            title.textContent = "@" + String(username).replace(/^@/, "");
+            card.appendChild(title);
 
             const details = document.createElement("p");
-            details.style.margin = "0";
-            details.textContent =
-                "@" + String(username).replace(/^@/, "") +
-                " | Statut : " + status +
-                " | Vérification : " + verification +
-                " | Tâches réalisées : " + completed;
+            details.style.margin = "8px 0 0";
+            details.style.lineHeight = "1.7";
 
+            const status = account.status || "Inconnu";
+            const verification = account.check_status || "Non renseigné";
+            const followers = account.followers;
+            const posts = account.posts;
+            const completed = Number(account.tasks_completed || 0);
+
+            const lines = [
+                "Statut : " + status,
+                "Vérification : " + verification,
+                "Abonnés : " +
+                    (followers === null || followers === undefined
+                        ? "Non renseigné" : followers),
+                "Publications : " +
+                    (posts === null || posts === undefined
+                        ? "Non renseigné" : posts),
+                "Tâches réalisées : " +
+                    (Number.isFinite(completed) ? completed : 0)
+            ];
+
+            if (account.check_reason) {
+                lines.push("Motif : " + account.check_reason);
+            }
+
+            if (account.last_task_at) {
+                lines.push("Dernière tâche : " + account.last_task_at);
+            }
+
+            details.textContent = lines.join("\n");
             card.appendChild(details);
             list.appendChild(card);
         });
+
     } catch (error) {
-        list.textContent = "Impossible de charger les comptes : " + error.message;
+        list.textContent =
+            "Impossible de charger les comptes : " + error.message;
+        pagination.replaceChildren();
     }
 }
-
-
 
 async function confirmerCompteInstagram() {
     const message = document.getElementById("confirmationMessage");

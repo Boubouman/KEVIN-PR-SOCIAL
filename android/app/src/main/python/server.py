@@ -220,11 +220,29 @@ def services():
 
 @app.get("/api/accounts")
 def accounts():
+    try:
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 100))
+    except (TypeError, ValueError):
+        return jsonify({
+            "ok": False,
+            "error": "invalid_page_or_limit"
+        }), 400
+
+    if page < 1 or limit < 1:
+        return jsonify({
+            "ok": False,
+            "error": "page_and_limit_must_be_positive"
+        }), 400
+
+    limit = min(limit, 500)
+
     data, error, status = api_get("accounts", {
         "platform": "instagram",
-        "page": 1,
-        "limit": 100
+        "page": page,
+        "limit": limit
     })
+
     if error:
         return jsonify({"ok": False, **error}), status
 

@@ -1,8 +1,11 @@
 import os
+import json
 from pathlib import Path
-from dotenv import load_dotenv
+from threading import Lock
+
 import requests
-from flask import Flask, jsonify, send_file
+from dotenv import load_dotenv
+from flask import Flask, jsonify, request, send_file
 
 load_dotenv(Path(__file__).with_name(".env"))
 
@@ -14,14 +17,92 @@ API_BASE = os.getenv(
 ).rstrip("/")
 
 API_TOKEN = os.getenv("PRSOCIAL_API_TOKEN", "")
+ACCOUNT_IDENTITY = os.getenv(
+    "PRSOCIAL_ACCOUNT_IDENTITY",
+    "kara.bed"
+)
+
+work_enabled = False
+active_order = None
+service_cursor = 0
+state_lock = Lock()
+
+STATE_FILE = Path(__file__).with_name(".worker_state.json")
 
 
+def save_worker_state():
+    state = {
+        "work_enabled": work_enabled,
+        "active_order": active_order,
+        "service_cursor": service_cursor
+    }
+    temporary_file = STATE_FILE.with_name(".worker_state.json.tmp")
+    try:
+        temporary_file.write_text(
+            json.dumps(state, ensure_ascii=False),
+            encoding="utf-8"
+        )
+        temporary_file.replace(STATE_FILE)
+        return True
+    except OSError:
+        return False
+
+
+def restore_worker_state():
+    global work_enabled, active_order, service_cursor
+
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            return
+
+        work_enabled = state.get("work_enabled") is True
+
+        order = state.get("active_order")
+        if isinstance(order, dict) and order.get("order_id") and order.get("url"):
+            active_order = order
+
+        service_cursor = max(0, int(state.get("service_cursor", 0)))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+restore_worker_state()
+
+
+def api_get(endpoint, params=None):
+    if not API_TOKEN:
+        return None, {"error": "api_token_not_configured"}, 503
+
+    query = {"api_token": API_TOKEN}
+    if params:
+        query.update(params)
+
+    try:
+        response = requests.get(
+            f"{API_BASE}/{endpoint}",
+            params=query,
+            timeout=20
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            return None, {"error": "invalid_api_response"}, 502
+
+        if not isinstance(data, dict):
+            return None, {"error": "invalid_api_response"}, 502
+
+        return data, None, response.status_code
+
+    except requests.RequestException:
+        return None, {"error": "prsocial_connection_failed"}, 502
 
 
 @app.get("/")
 def home():
     page = Path(__file__).resolve().parent.parent / "app" / "index.html"
     return send_file(page)
+
 
 @app.get("/health")
 def health():
@@ -33,89 +114,295 @@ def health():
 
 @app.get("/api/services")
 def services():
-    if not API_TOKEN:
-        return jsonify({
-            "ok": False,
-            "error": "api_token_not_configured"
-        }), 503
+    data, error, status = api_get("services")
+    if error:
+        return jsonify({"ok": False, **error}), status
 
-    try:
-        response = requests.get(
-            f"{API_BASE}/services",
-            params={"api_token": API_TOKEN},
-            timeout=20
-        )
-
-        try:
-            data = response.json()
-        except ValueError:
-            return jsonify({
-                "ok": False,
-                "status": response.status_code,
-                "error": "invalid_api_response"
-            }), 502
-
-        api_error = data.get("error") if isinstance(data, dict) else None
-        success = response.ok and not api_error
-
-        return jsonify({
-            "ok": success,
-            "status": response.status_code,
-            "error": api_error,
-            "data": data
-        }), response.status_code if response.status_code >= 400 else (502 if api_error else 200)
-
-    except requests.RequestException:
-        return jsonify({
-            "ok": False,
-            "error": "prsocial_connection_failed"
-        }), 502
+    return jsonify({
+        "ok": status < 400 and not data.get("error"),
+        "status": status,
+        "data": data
+    }), status if status >= 400 else 200
 
 
 @app.get("/api/accounts")
 def accounts():
-    if not API_TOKEN:
-        return jsonify({
-            "ok": False,
-            "error": "api_token_not_configured"
-        }), 503
+    data, error, status = api_get("accounts", {
+        "platform": "instagram",
+        "page": 1,
+        "limit": 100
+    })
+    if error:
+        return jsonify({"ok": False, **error}), status
 
-    try:
-        response = requests.get(
-            f"{API_BASE}/accounts",
-            params={
-                "api_token": API_TOKEN,
-                "platform": "instagram",
-                "page": 1,
-                "limit": 100
-            },
-            timeout=15
-        )
+    return jsonify({
+        "ok": status < 400 and not data.get("error"),
+        "status": status,
+        "data": data
+    }), status if status >= 400 else 200
 
-        try:
-            data = response.json()
-        except ValueError:
+
+@app.get("/api/accounts/confirm")
+def confirm_accounts():
+    data, error, status = api_get("accounts/confirm", {
+        "usernames": ACCOUNT_IDENTITY
+    })
+
+    if error:
+        return jsonify({"ok": False, **error}), status
+
+    return jsonify({
+        "ok": status < 400 and not data.get("error"),
+        "status": status,
+        "data": data
+    }), status if status >= 400 else 200
+
+
+@app.post("/api/work/start")
+def start_work():
+    global work_enabled
+    with state_lock:
+        work_enabled = True
+        saved = save_worker_state()
+    return jsonify({
+        "ok": True,
+        "enabled": True,
+        "saved": saved
+    })
+
+
+@app.post("/api/work/stop")
+def stop_work():
+    global work_enabled
+    with state_lock:
+        work_enabled = False
+        saved = save_worker_state()
+        order_kept = active_order is not None
+    return jsonify({
+        "ok": True,
+        "enabled": False,
+        "active_order_kept": order_kept,
+        "saved": saved
+    })
+
+
+@app.get("/api/work/status")
+def work_status():
+    return jsonify({
+        "ok": True,
+        "enabled": work_enabled,
+        "active_order": active_order,
+        "account_identity": ACCOUNT_IDENTITY
+    })
+
+
+@app.post("/api/work/next")
+def next_order():
+    global active_order, service_cursor
+
+    with state_lock:
+        if not work_enabled:
             return jsonify({
                 "ok": False,
-                "error": "invalid_api_response"
-            }), 502
+                "error": "work_stopped"
+            }), 409
 
-        api_error = data.get("error") if isinstance(data, dict) else None
-        success = response.ok and not api_error
+        if active_order:
+            return jsonify({
+                "ok": True,
+                "existing": True,
+                "order": active_order
+            })
 
-        return jsonify({
-            "ok": success,
-            "status": response.status_code,
-            "error": api_error,
-            "data": data
-        }), response.status_code if response.status_code >= 400 else (502 if api_error else 200)
+    data, error, status = api_get("services")
+    if error:
+        return jsonify({"ok": False, **error}), status
 
-    except requests.RequestException:
+    available_services = [
+        s for s in data.get("services", [])
+        if s.get("platform") == "instagram"
+        and s.get("action") in ("like", "follow")
+        and int(s.get("available", 0) or 0) > 0
+        and s.get("service_id") is not None
+    ]
+
+    if not available_services:
         return jsonify({
             "ok": False,
-            "error": "prsocial_connection_failed"
+            "error": "no_instagram_tasks_available"
+        }), 404
+
+    available_services.sort(
+        key=lambda s: (s["action"] != "like", int(s["service_id"]))
+    )
+
+    selected = available_services[
+        service_cursor % len(available_services)
+    ]
+    service_cursor += 1
+
+    result, error, status = api_get("getOrder", {
+        "service_id": int(selected["service_id"]),
+        "account_identity": ACCOUNT_IDENTITY
+    })
+
+    if error:
+        return jsonify({"ok": False, **error}), status
+
+    order_data = result.get("response")
+    if not isinstance(order_data, dict):
+        return jsonify({
+            "ok": False,
+            "error": result.get("error", "invalid_order_response"),
+            "details": result
+        }), 409
+
+    if not order_data.get("id") or not order_data.get("url"):
+        return jsonify({
+            "ok": False,
+            "error": "incomplete_order_response"
         }), 502
 
+    new_order = {
+        "order_id": order_data["id"],
+        "url": order_data["url"],
+        "service_id": order_data.get("service_id", selected["service_id"]),
+        "action": order_data.get("action", selected["action"]),
+        "reward": order_data.get("reward", 0),
+        "retry_after": order_data.get("retry_after", 0),
+        "account_identity": ACCOUNT_IDENTITY
+    }
+
+    with state_lock:
+        active_order = new_order
+        continue_work = work_enabled
+        saved = save_worker_state()
+
+    if not continue_work:
+        ignored, ignore_error, ignore_status = api_get("ignore", {
+            "order_id": new_order["order_id"],
+            "account_identity": new_order["account_identity"]
+        })
+
+        if not ignore_error and ignored.get("ok") is True:
+            with state_lock:
+                if active_order and active_order["order_id"] == new_order["order_id"]:
+                    active_order = None
+                    save_worker_state()
+
+            return jsonify({
+                "ok": False,
+                "error": "work_stopped_order_released"
+            }), 409
+
+        return jsonify({
+            "ok": False,
+            "error": "work_stopped_order_kept",
+            "order": new_order
+        }), 409
+
+    return jsonify({
+        "ok": True,
+        "existing": False,
+        "order": new_order
+    })
+
+
+@app.post("/api/work/check")
+def check_order():
+    global active_order
+
+    with state_lock:
+        order = dict(active_order) if active_order else None
+
+    if not order:
+        return jsonify({
+            "ok": False,
+            "error": "no_active_order"
+        }), 404
+
+    result, error, status = api_get("check", {
+        "order_id": order["order_id"],
+        "account_identity": order["account_identity"]
+    })
+
+    if error:
+        return jsonify({"ok": False, **error}), status
+
+    if result.get("ok") is True:
+        if result.get("status") == "on_check":
+            return jsonify({
+                "ok": True,
+                "completed": False,
+                "pending": True,
+                "message": "Vérification Instagram en attente.",
+                "order": order,
+                "api": result
+            })
+
+        with state_lock:
+            if active_order and active_order["order_id"] == order["order_id"]:
+                active_order = None
+                save_worker_state()
+
+        return jsonify({
+            "ok": True,
+            "completed": True,
+            "pending": False,
+            "reward": result.get("reward", 0),
+            "message": "Tâche confirmée par PR.SOCIAL."
+        })
+
+    api_error = result.get("error", "check_not_confirmed")
+
+    if api_error in ("order_not_taken", "account_not_linked",
+                     "account_identity_invalid"):
+        with state_lock:
+            if active_order and active_order["order_id"] == order["order_id"]:
+                active_order = None
+                save_worker_state()
+
+    return jsonify({
+        "ok": False,
+        "completed": False,
+        "error": api_error,
+        "message": "La tâche n'est pas encore confirmée.",
+        "api": result
+    }), 409
+
+
+@app.post("/api/work/ignore")
+def ignore_order():
+    global active_order
+
+    with state_lock:
+        order = dict(active_order) if active_order else None
+
+    if not order:
+        return jsonify({
+            "ok": False,
+            "error": "no_active_order"
+        }), 404
+
+    result, error, status = api_get("ignore", {
+        "order_id": order["order_id"],
+        "account_identity": order["account_identity"]
+    })
+
+    if error:
+        return jsonify({"ok": False, **error}), status
+
+    if result.get("ok") is True:
+        with state_lock:
+            if active_order and active_order["order_id"] == order["order_id"]:
+                active_order = None
+                save_worker_state()
+        return jsonify({"ok": True, "released": True})
+
+    return jsonify({
+        "ok": False,
+        "error": result.get("error", "ignore_failed")
+    }), 409
 
 
 if __name__ == "__main__":
