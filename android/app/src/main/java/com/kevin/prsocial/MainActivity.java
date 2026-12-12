@@ -852,12 +852,12 @@ public class MainActivity extends Activity {
         LinearLayout tailles = new LinearLayout(this);
         tailles.setOrientation(LinearLayout.HORIZONTAL);
         String[] icones = {"−", "□", "▣"};
-        int[] largeurs = {285, 330, 370};
-        int[] hauteurs = {410, 480, 550};
+        int[] largeurs = {420, 500, 560};
+        int[] hauteurs = {260, 300, 340};
 
         final WindowManager.LayoutParams params =
                 new WindowManager.LayoutParams(
-                        dp(330), dp(550),
+                        dp(500), dp(300),
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                                 : WindowManager.LayoutParams.TYPE_PHONE,
