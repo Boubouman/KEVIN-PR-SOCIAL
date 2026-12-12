@@ -790,7 +790,28 @@ public class MainActivity extends Activity {
         titre.setTextSize(15);
         titre.setTypeface(null, android.graphics.Typeface.BOLD);
         titre.setPadding(dp(4), dp(5), dp(4), dp(12));
-        panneau.addView(titre);
+        LinearLayout entete = new LinearLayout(this);
+        entete.setOrientation(LinearLayout.HORIZONTAL);
+        entete.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView poignee = new TextView(this);
+        poignee.setText("↔");
+        poignee.setTextColor(Color.rgb(175, 155, 255));
+        poignee.setTextSize(25);
+        poignee.setGravity(Gravity.CENTER);
+        entete.addView(poignee, new LinearLayout.LayoutParams(dp(42), dp(48)));
+
+        entete.addView(titre, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        Button fermer = new Button(this);
+        fermer.setText("❌");
+        fermer.setContentDescription("Fermer");
+        fermer.setTextSize(18);
+        fermer.setAllCaps(false);
+        entete.addView(fermer, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        panneau.addView(entete);
 
         flottantStatut = new TextView(this);
         flottantStatut.setText("Aucune tâche en cours");
@@ -879,23 +900,9 @@ public class MainActivity extends Activity {
         commandes.addView(pleinEcran, new LinearLayout.LayoutParams(0,
                 dp(48), 1));
 
-        Button fermer = new Button(this);
-        fermer.setText("×");
-        fermer.setContentDescription("Fermer");
-        fermer.setTextSize(28);
-        fermer.setTextColor(Color.rgb(239, 83, 100));
-        fermer.setAllCaps(false);
-        commandes.addView(fermer, new LinearLayout.LayoutParams(0,
-                dp(48), 1));
         panneau.addView(commandes);
 
-        TextView poignee = new TextView(this);
-        poignee.setText("↘  GLISSER POUR REDIMENSIONNER");
-        poignee.setTextColor(Color.rgb(175, 155, 255));
-        poignee.setTextSize(11);
-        poignee.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        poignee.setPadding(dp(5), dp(8), dp(5), dp(4));
-        panneau.addView(poignee);
+
 
         titre.setOnTouchListener(new View.OnTouchListener() {
             private int departX, departY;
@@ -939,7 +946,7 @@ public class MainActivity extends Activity {
                     int maxW = getResources().getDisplayMetrics().widthPixels - dp(20);
                     int maxH = getResources().getDisplayMetrics().heightPixels - dp(50);
                     params.width = Math.max(dp(260), Math.min(maxW,
-                            departW + (int) (event.getRawX() - toucherX)));
+                            departW - (int) (event.getRawX() - toucherX)));
                     params.height = Math.max(dp(360), Math.min(maxH,
                             departH + (int) (event.getRawY() - toucherY)));
                     if (panneauFlottant != null) {
