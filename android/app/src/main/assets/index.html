@@ -51,6 +51,7 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div id="workMessage" style="color:#a8b7cc;margin:12px 0">Le travail automatique est désactivé.</div>
 <button id="startWorkButton" onclick="activerTravail()" style="background:#168b55;margin-bottom:10px">▶ ACTIVER LE TRAVAIL</button>
 <button id="stopWorkButton" onclick="arreterTravail()" style="background:#a83248">■ ARRÊTER LE TRAVAIL</button>
+<button id="releaseOldOrderButton" onclick="libererAncienneTache()" style="background:#b7791f;display:none;margin-top:10px">↪ LIBÉRER L’ANCIENNE TÂCHE</button>
 </div>
 <div class="card">
 <h3>📱 Instagram</h3>
@@ -859,12 +860,20 @@ let verificationTimer = null;
 let currentOrder = null;
 let verificationEnCours = false;
 let verificationEnAttente = false;
+let tacheCompteIncompatible = false;
 
 function afficherEtatTravail(message) {
     const status = document.getElementById("workStatus");
     const info = document.getElementById("workMessage");
     const start = document.getElementById("startWorkButton");
     const stop = document.getElementById("stopWorkButton");
+    const release = document.getElementById("releaseOldOrderButton");
+
+    if (release) {
+        release.style.display = tacheCompteIncompatible ? "block" : "none";
+        release.disabled = commandeEnCours;
+        release.style.opacity = commandeEnCours ? "0.5" : "1";
+    }
 
     status.textContent = travailActif ? "ACTIF" : "ARRÊTÉ";
     status.style.color = travailActif ? "#43df91" : "#ff7185";
@@ -903,7 +912,7 @@ async function envoyerCommande(url) {
 }
 
 async function activerTravail() {
-    if (commandeEnCours || travailActif) return;
+    if (commandeEnCours || travailActif || tacheCompteIncompatible || currentOrder) return;
     commandeEnCours = true;
     try {
         await envoyerCommande("/api/work/start");
@@ -936,7 +945,7 @@ async function arreterTravail() {
 }
 
 async function prendreProchaineTache() {
-    if (!travailActif || currentOrder) return;
+    if (!travailActif || currentOrder || tacheCompteIncompatible) return;
 
     afficherEtatTravail("Réservation d'une tâche auprès de PR.SOCIAL...");
 
@@ -961,7 +970,7 @@ async function prendreProchaineTache() {
 }
 
 async function verifierTacheInterne() {
-    if (!currentOrder) return;
+    if (!currentOrder || tacheCompteIncompatible) return;
 
     afficherEtatTravail("Vérification de la tâche auprès de PR.SOCIAL...");
 
@@ -971,11 +980,19 @@ async function verifierTacheInterne() {
 
         if (result.pending) {
             verificationEnAttente = true;
+            const retryAfter = Math.max(
+                15,
+                Number(result.retry_after) || 60
+            );
             afficherEtatTravail(
-                "PR.SOCIAL vérifie encore ton action. Nouvelle vérification dans 15 secondes..."
+                "PR.SOCIAL vérifie encore ton action. Nouvelle vérification dans " +
+                retryAfter + " secondes..."
             );
             clearTimeout(verificationTimer);
-            verificationTimer = setTimeout(verifierTache, 15000);
+            verificationTimer = setTimeout(
+                verifierTache,
+                retryAfter * 1000
+            );
             return;
         }
 
@@ -1050,24 +1067,66 @@ async function verifierTache() {
 }
 
 window.addEventListener("instagramReturned", () => {
-    if (currentOrder) verifierTache();
+    if (currentOrder && !tacheCompteIncompatible) verifierTache();
 });
+
+async function libererAncienneTache() {
+    if (commandeEnCours || !tacheCompteIncompatible) return;
+
+    commandeEnCours = true;
+    afficherEtatTravail("Libération de l'ancienne tâche auprès de PR.SOCIAL...");
+
+    try {
+        await envoyerCommande("/api/work/stop");
+        const liberation = await envoyerCommande("/api/work/ignore");
+
+        if (liberation.released !== true) {
+            throw new Error("PR.SOCIAL n'a pas confirmé la libération.");
+        }
+
+        currentOrder = null;
+        tacheCompteIncompatible = false;
+        verificationEnAttente = false;
+        clearTimeout(verificationTimer);
+        travailActif = false;
+
+    } catch (error) {
+        afficherEtatTravail(
+            "Libération impossible : " + error.message +
+            ". L'ancienne tâche est conservée."
+        );
+    } finally {
+        commandeEnCours = false;
+        afficherEtatTravail(
+            tacheCompteIncompatible
+                ? "Ancienne tâche toujours présente. Réessaie la libération."
+                : "Ancienne tâche libérée. Tu peux démarrer le travail."
+        );
+    }
+}
 
 async function restaurerEtatTravail() {
     try {
         const response = await fetch("/api/work/status");
         const result = await response.json();
 
-        travailActif = result.enabled === true;
         currentOrder = result.active_order || null;
+        tacheCompteIncompatible = Boolean(
+            currentOrder && result.active_order_account_matches === false
+        );
+        travailActif = tacheCompteIncompatible
+            ? false
+            : result.enabled === true;
         verificationEnAttente = false;
 
         afficherEtatTravail(
-            currentOrder
-                ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
-                : travailActif
-                    ? "Travail actif. Recherche d'une tâche..."
-                    : "Le travail automatique est désactivé."
+            tacheCompteIncompatible
+                ? "ATTENTION : ancienne tâche liée à un autre compte. Libère-la avant de continuer."
+                : currentOrder
+                    ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
+                    : travailActif
+                        ? "Travail actif. Recherche d'une tâche..."
+                        : "Le travail automatique est désactivé."
         );
 
         if (travailActif && !currentOrder) {

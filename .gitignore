@@ -46,3 +46,6 @@ check_kevin_pr_social.js
 *.avant_*
 .github/workflows/build-apk.yml.disabled
 *.bak_*
+
+# Sauvegardes HTML locales
+*.before_release_check
