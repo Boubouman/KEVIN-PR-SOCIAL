@@ -748,7 +748,13 @@ async function confirmerCompteInstagram() {
         chargerComptes();
 
     } catch (error) {
-        message.textContent = "Erreur : " + error.message;
+        if (error.message === "confirm_unavailable") {
+            message.textContent =
+                "PR.SOCIAL ne propose pas de publication de confirmation pour le moment. " +
+                "Votre compte n'est pas encore confirmé. Réessayez plus tard.";
+        } else {
+            message.textContent = "Erreur : " + error.message;
+        }
     } finally {
         if (button) button.disabled = false;
     }
