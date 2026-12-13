@@ -2,8 +2,6 @@ name: Build KEVIN PR SOCIAL APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 jobs:
   build:
