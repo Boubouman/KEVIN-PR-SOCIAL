@@ -94,6 +94,34 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <footer>KEVIN PR SOCIAL • VERSION 1.0</footer>
 
 <script>
+window.__LOCAL_AUTH_TOKEN__ = __KEVIN_LOCAL_AUTH_PLACEHOLDER__;
+(function () {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = function (input, options) {
+        const opts = Object.assign({}, options || {});
+        const requestUrl = (typeof input === "string" || input instanceof URL)
+            ? input : input.url;
+        let parsedUrl = null;
+
+        try {
+            parsedUrl = new URL(requestUrl, window.location.href);
+        } catch (_) {}
+
+        if (parsedUrl &&
+            parsedUrl.origin === window.location.origin &&
+            parsedUrl.pathname.startsWith("/api/")) {
+            const headers = new Headers(input && input.headers ? input.headers : undefined);
+            new Headers(opts.headers || {}).forEach((value, name) => {
+                headers.set(name, value);
+            });
+            headers.set("Authorization", "Bearer " + window.__LOCAL_AUTH_TOKEN__);
+            opts.headers = headers;
+        }
+
+        return originalFetch(input, opts);
+    };
+})();
+
 const STORAGE_KEY = "kevin_pr_social_stats";
 
 function lireStats() {

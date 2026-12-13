@@ -1,14 +1,25 @@
 import os
 import json
+import hmac
 from pathlib import Path
 from threading import Lock
 from datetime import datetime, timezone
 
 import requests
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, jsonify, request, Response
 
 
 app = Flask(__name__)
+LOCAL_AUTH_TOKEN = ""
+
+@app.before_request
+def authentifier_requete_locale():
+    expected = LOCAL_AUTH_TOKEN
+    provided = request.headers.get("Authorization", "")
+    expected_header = "Bearer " + expected if expected else ""
+    if not expected_header or not hmac.compare_digest(provided, expected_header):
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+
 
 API_BASE = os.getenv(
     "PRSOCIAL_API_BASE",
@@ -98,9 +109,10 @@ def save_confirmed_reward(order, reward):
 
 
 def configure_android(data_dir, api_token, account_identity="kara.bed",
-                     api_base="https://api.pr.social/api/v1", html_path=None):
+                     api_base="https://api.pr.social/api/v1", html_path=None,
+                     local_auth_token=None):
     """Configuration transmise par l'application Android au démarrage."""
-    global STATE_FILE, REWARDS_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE
+    global STATE_FILE, REWARDS_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE, LOCAL_AUTH_TOKEN
     private_dir = Path(data_dir)
     private_dir.mkdir(parents=True, exist_ok=True)
     STATE_FILE = private_dir / ".worker_state.json"
@@ -109,6 +121,7 @@ def configure_android(data_dir, api_token, account_identity="kara.bed",
     ACCOUNT_IDENTITY = account_identity or "kara.bed"
     API_BASE = (api_base or "https://api.pr.social/api/v1").rstrip("/")
     HTML_FILE = Path(html_path) if html_path else None
+    LOCAL_AUTH_TOKEN = local_auth_token or ""
     restore_worker_state()
     return True
 
@@ -194,13 +207,25 @@ def home():
     )
     if not page.is_file():
         return jsonify({"ok": False, "error": "interface_not_found"}), 500
-    return send_file(page)
+    if not LOCAL_AUTH_TOKEN:
+        return jsonify({"ok": False, "error": "local_auth_not_configured"}), 503
+
+    content = page.read_text(encoding="utf-8")
+    content = content.replace(
+        "__KEVIN_LOCAL_AUTH_PLACEHOLDER__",
+        json.dumps(LOCAL_AUTH_TOKEN)
+    )
+    response = Response(content, mimetype="text/html")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return response
 
 
 @app.get("/health")
 def health():
     return jsonify({
         "ok": True,
+        "authenticated": True,
         "service": "KEVIN PR SOCIAL Backend"
     })
 

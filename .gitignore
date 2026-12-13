@@ -35,3 +35,14 @@ js_check_temp.js
 
 # Sauvegarde locale Chaquopy
 *.avant_chaquopy
+
+# Sauvegardes et fichiers temporaires de l'audit local
+backups/
+cache_audit/
+.test_js/
+check_kevin_pr_social.js
+*.backup_*
+*.pre_*
+*.avant_*
+.github/workflows/build-apk.yml.disabled
+*.bak_*

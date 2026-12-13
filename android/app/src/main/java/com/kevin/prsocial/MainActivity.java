@@ -42,6 +42,8 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.KeyStore;
+import java.security.SecureRandom;
+import java.util.HashMap;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -58,6 +60,41 @@ public class MainActivity extends Activity {
     private static final String TOKEN_KEY = "encrypted_api_token";
     private static final String KEY_ALIAS = "KevinPRSocialTokenKey";
     private static final String SERVER_URL = "http://127.0.0.1:5000/";
+    private static volatile String localAuthToken;
+
+    private static synchronized String obtenirJetonLocal() {
+        if (localAuthToken == null) {
+            byte[] bytes = new byte[32];
+            new SecureRandom().nextBytes(bytes);
+            localAuthToken = Base64.encodeToString(
+                bytes, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING
+            );
+        }
+        return localAuthToken;
+    }
+
+    private static void authentifierConnexionLocale(HttpURLConnection c) {
+        c.setRequestProperty("Authorization", "Bearer " + obtenirJetonLocal());
+    }
+
+    private boolean verifierSanteAuthentifiee(HttpURLConnection c) throws Exception {
+        if (c.getResponseCode() != 200) return false;
+        java.io.BufferedReader reader = new java.io.BufferedReader(
+            new java.io.InputStreamReader(c.getInputStream(), "UTF-8")
+        );
+        StringBuilder body = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) body.append(line);
+        reader.close();
+        return new org.json.JSONObject(body.toString())
+            .optBoolean("authenticated", false);
+    }
+
+    private void chargerInterfaceProtegee() {
+        HashMap<String, String> headers = new HashMap<>();
+        headers.put("Authorization", "Bearer " + obtenirJetonLocal());
+        webView.loadUrl(SERVER_URL, headers);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,6 +105,17 @@ public class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+
+        // Renforcement de la sécurité WebView
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            settings.setSafeBrowsingEnabled(true);
+        }
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -104,7 +152,7 @@ public class MainActivity extends Activity {
         if ("http".equalsIgnoreCase(scheme)
                 && "127.0.0.1".equals(host)
                 && uri.getPort() == 5000) {
-            return false;
+            return "/".equals(uri.getPath()) ? false : true;
         }
 
         if ("https".equalsIgnoreCase(scheme)
@@ -295,10 +343,11 @@ public class MainActivity extends Activity {
         try {
             URL url = new URL("http://127.0.0.1:5000/health");
             connection = (HttpURLConnection) url.openConnection();
+            authentifierConnexionLocale(connection);
             connection.setConnectTimeout(1000);
             connection.setReadTimeout(1000);
             connection.setRequestMethod("GET");
-            return connection.getResponseCode() == 200;
+            return verifierSanteAuthentifiee(connection);
         } catch (Exception e) {
             return false;
         } finally {
@@ -312,6 +361,7 @@ public class MainActivity extends Activity {
 
         try {
             final File html = copierInterface();
+            final String localToken = obtenirJetonLocal();
 
             Thread serverThread = new Thread(new Runnable() {
                 @Override
@@ -333,7 +383,8 @@ public class MainActivity extends Activity {
                                 token,
                                 "kara.bed",
                                 "https://api.pr.social/api/v1",
-                                html.getAbsolutePath()
+                                html.getAbsolutePath(),
+                                localToken
                         );
 
                         module.callAttr("start_server");
@@ -354,11 +405,12 @@ public class MainActivity extends Activity {
                         try {
                             URL url = new URL("http://127.0.0.1:5000/health");
                             connection = (HttpURLConnection) url.openConnection();
+                            authentifierConnexionLocale(connection);
                             connection.setConnectTimeout(1000);
                             connection.setReadTimeout(1000);
                             connection.setRequestMethod("GET");
 
-                            if (connection.getResponseCode() == 200) {
+                            if (verifierSanteAuthentifiee(connection)) {
                                 ready = true;
                                 break;
                             }
@@ -380,9 +432,10 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             if (serverReady) {
-                                webView.loadUrl(SERVER_URL);
+                                chargerInterfaceProtegee();
                             } else {
-                                afficherErreur("Le serveur n'a pas démarré. Vérifie la configuration.");
+                                backendLance = false;
+                                afficherErreur("Le serveur n'a pas démarré ou son authentification a échoué.");
                             }
                         }
                     });
@@ -505,6 +558,7 @@ public class MainActivity extends Activity {
                 connection.setConnectTimeout(2500);
                 connection.setReadTimeout(2500);
                 connection.setRequestMethod("GET");
+                authentifierConnexionLocale(connection);
 
                 int code = connection.getResponseCode();
                 java.io.InputStream flux = code >= 200 && code < 400
@@ -581,6 +635,7 @@ public class MainActivity extends Activity {
                 connection.setConnectTimeout(3000);
                 connection.setReadTimeout(3000);
                 connection.setRequestMethod("GET");
+                authentifierConnexionLocale(connection);
 
                 if (connection.getResponseCode() != 200) {
                     throw new Exception("Récompenses indisponibles");
