@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
                                 "configure_android",
                                 getFilesDir().getAbsolutePath(),
                                 token,
-                                "kara.bed",
+                                "reinalove436",
                                 "https://api.pr.social/api/v1",
                                 html.getAbsolutePath(),
                                 localToken

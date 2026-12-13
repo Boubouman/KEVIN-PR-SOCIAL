@@ -335,9 +335,9 @@ def add_accounts():
 
 @app.get("/api/accounts/confirm")
 def confirm_account():
-    # Sans usernames : PR.SOCIAL examine tous les comptes
-    # Instagram associés qui nécessitent une confirmation.
-    data, error, status = api_get("accounts/confirm")
+    data, error, status = api_get("accounts/confirm", {
+        "usernames": ACCOUNT_IDENTITY
+    })
 
     if error:
         return jsonify({"ok": False, **error}), status
