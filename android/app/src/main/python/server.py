@@ -336,7 +336,8 @@ def add_accounts():
 @app.get("/api/accounts/confirm")
 def confirm_account():
     data, error, status = api_get("accounts/confirm", {
-        "usernames": ACCOUNT_IDENTITY
+        "usernames": ACCOUNT_IDENTITY,
+        "post": "1"
     })
 
     if error:
