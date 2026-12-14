@@ -1018,16 +1018,21 @@ async function restaurerEtatTravail() {
         travailActif = tacheCompteIncompatible
             ? false
             : result.enabled === true;
-        verificationEnAttente = false;
+        verificationEnAttente = Boolean(
+            result.verification_pending ||
+            (currentOrder && currentOrder.verification_pending)
+        );
 
         afficherEtatTravail(
             tacheCompteIncompatible
                 ? "ATTENTION : ancienne tâche liée à un autre compte. Libère-la avant de continuer."
-                : currentOrder
-                    ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
-                    : travailActif
-                        ? "Travail actif. Recherche d'une tâche..."
-                        : "Le travail automatique est désactivé."
+                : verificationEnAttente
+                    ? "Vérification PR.SOCIAL en attente. La tâche est conservée. Aucune vérification automatique ne sera lancée."
+                    : currentOrder
+                        ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
+                        : travailActif
+                            ? "Travail actif. Recherche d'une tâche..."
+                            : "Le travail automatique est désactivé."
         );
 
         if (travailActif && !currentOrder) {

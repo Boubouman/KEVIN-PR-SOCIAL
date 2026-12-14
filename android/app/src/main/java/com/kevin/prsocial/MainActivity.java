@@ -822,6 +822,30 @@ public class MainActivity extends Activity {
         return noms[index];
     }
 
+    private void executerCommandeFlottante(String commande) {
+        if (webView == null) {
+            afficherErreur("Interface principale indisponible.");
+            return;
+        }
+
+        final String script;
+        switch (commande) {
+            case "start":
+                script = "if(typeof activerTravail==='function'){activerTravail();}";
+                break;
+            case "stop":
+                script = "if(typeof arreterTravail==='function'){arreterTravail();}";
+                break;
+            case "check":
+                script = "if(typeof verifierTache==='function'){verifierTache();}";
+                break;
+            default:
+                return;
+        }
+
+        webView.post(() -> webView.evaluateJavascript(script, null));
+    }
+
     private void afficherPanneauFlottant() {
         if (panneauFlottant != null) return;
 
@@ -873,6 +897,39 @@ public class MainActivity extends Activity {
         flottantStatut.setPadding(dp(4), dp(3), dp(4), dp(5));
         panneau.addView(flottantStatut);
 
+        LinearLayout commandesTaches = new LinearLayout(this);
+        commandesTaches.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button demarrerTache = new Button(this);
+        demarrerTache.setText("▶ DÉMARRER");
+        demarrerTache.setTextSize(11);
+        demarrerTache.setAllCaps(false);
+
+        Button pauseTache = new Button(this);
+        pauseTache.setText("Ⅱ PAUSE");
+        pauseTache.setTextSize(11);
+        pauseTache.setAllCaps(false);
+
+        Button verifierTache = new Button(this);
+        verifierTache.setText("✓ VÉRIFIER");
+        verifierTache.setTextSize(11);
+        verifierTache.setAllCaps(false);
+
+        LinearLayout.LayoutParams poidsBouton =
+                new LinearLayout.LayoutParams(0, dp(48), 1);
+
+        commandesTaches.addView(demarrerTache, poidsBouton);
+        commandesTaches.addView(pauseTache, poidsBouton);
+        commandesTaches.addView(verifierTache, poidsBouton);
+        panneau.addView(commandesTaches);
+
+        demarrerTache.setOnClickListener(v ->
+                executerCommandeFlottante("start"));
+        pauseTache.setOnClickListener(v ->
+                executerCommandeFlottante("stop"));
+        verifierTache.setOnClickListener(v ->
+                executerCommandeFlottante("check"));
+
         graphiqueFlottant = new GraphiqueFlottant();
         panneau.addView(graphiqueFlottant,
                 new LinearLayout.LayoutParams(
@@ -905,11 +962,20 @@ public class MainActivity extends Activity {
         tailles.setOrientation(LinearLayout.HORIZONTAL);
         String[] icones = {"−", "□", "▣"};
         int[] largeurs = {420, 500, 560};
-        int[] hauteurs = {260, 300, 340};
+        int[] hauteurs = {420, 500, 560};
+
+        int largeurInitiale = Math.max(dp(180), Math.min(
+                dp(500),
+                getResources().getDisplayMetrics().widthPixels - dp(20)
+        ));
+        int hauteurInitiale = Math.max(dp(220), Math.min(
+                dp(560),
+                getResources().getDisplayMetrics().heightPixels - dp(50)
+        ));
 
         final WindowManager.LayoutParams params =
                 new WindowManager.LayoutParams(
-                        dp(500), dp(300),
+                        largeurInitiale, hauteurInitiale,
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                                 : WindowManager.LayoutParams.TYPE_PHONE,

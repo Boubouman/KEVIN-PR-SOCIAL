@@ -3,7 +3,8 @@ import json
 import time
 import hmac
 from pathlib import Path
-from threading import Lock
+from functools import wraps
+from threading import Lock, Thread, Event
 from datetime import datetime, timezone
 
 import requests
@@ -33,10 +34,23 @@ ACCOUNT_IDENTITY = "reinalove436"
 
 work_enabled = False
 active_order = None
+verification_queue = []
+verification_in_progress = False
+verification_thread = None
+verification_stop_event = Event()
 service_cursor = 0
 api_cooldowns = {}
 state_lock = Lock()
 order_request_in_progress = False
+order_operation_lock = Lock()
+
+
+def serialize_order_operation(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        with order_operation_lock:
+            return func(*args, **kwargs)
+    return wrapper
 
 def normalized_order_account(order):
     if not isinstance(order, dict):
@@ -140,7 +154,7 @@ def configure_android(data_dir, api_token, account_identity="reinalove436",
                      local_auth_token=None, offline_test_mode=False):
     """Configuration transmise par l'application Android au démarrage."""
     global STATE_FILE, REWARDS_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE, LOCAL_AUTH_TOKEN, OFFLINE_TEST_MODE
-    global work_enabled, active_order, service_cursor, api_cooldowns, order_request_in_progress
+    global work_enabled, active_order, verification_queue, service_cursor, api_cooldowns, order_request_in_progress
     private_dir = Path(data_dir)
     private_dir.mkdir(parents=True, exist_ok=True)
     STATE_FILE = private_dir / ".worker_state.json"
@@ -156,6 +170,7 @@ def configure_android(data_dir, api_token, account_identity="reinalove436",
         API_TOKEN = ""
         work_enabled = False
         active_order = None
+        verification_queue = []
         service_cursor = 0
         api_cooldowns = {}
         order_request_in_progress = False
@@ -246,6 +261,7 @@ def save_worker_state():
     state = {
         "work_enabled": work_enabled,
         "active_order": active_order,
+        "verification_queue": verification_queue,
         "service_cursor": service_cursor,
         "api_cooldowns": api_cooldowns
     }
@@ -262,7 +278,13 @@ def save_worker_state():
 
 
 def restore_worker_state():
-    global work_enabled, active_order, service_cursor, api_cooldowns
+    global work_enabled, active_order, verification_queue, service_cursor, api_cooldowns
+
+    work_enabled = False
+    active_order = None
+    verification_queue = []
+    service_cursor = 0
+    api_cooldowns = {}
 
     try:
         state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -276,6 +298,30 @@ def restore_worker_state():
                 and order.get("order_id") and order.get("url")
                 and order_matches_configured_account(order)):
             active_order = order
+
+        raw_queue = state.get("verification_queue", [])
+        verification_queue = []
+        seen_order_ids = set()
+
+        if isinstance(raw_queue, list):
+            for queued_order in raw_queue:
+                if not isinstance(queued_order, dict):
+                    continue
+                if queued_order.get("action") != "follow":
+                    continue
+                if not queued_order.get("order_id") or not queued_order.get("url"):
+                    continue
+                if not order_matches_configured_account(queued_order):
+                    continue
+
+                queued_id = str(queued_order["order_id"])
+                if queued_id in seen_order_ids:
+                    continue
+                if active_order and str(active_order.get("order_id")) == queued_id:
+                    continue
+
+                seen_order_ids.add(queued_id)
+                verification_queue.append(queued_order)
 
         service_cursor = max(0, int(state.get("service_cursor", 0)))
         raw_cooldowns = state.get("api_cooldowns", {})
@@ -792,6 +838,7 @@ def work_status():
         "ok": True,
         "enabled": enabled,
         "active_order": order,
+        "verification_pending": bool(order and order.get("verification_pending")),
         "account_identity": ACCOUNT_IDENTITY,
         "active_order_account_matches": matches,
         "active_order_requires_release": bool(order and not matches)
@@ -799,6 +846,7 @@ def work_status():
 
 
 @app.post("/api/work/next")
+@serialize_order_operation
 def next_order():
     global active_order, service_cursor, order_request_in_progress
 
@@ -1075,6 +1123,7 @@ def next_order():
         with state_lock:
             order_request_in_progress = False
 @app.post("/api/work/check")
+@serialize_order_operation
 def check_order():
     global active_order
 
@@ -1140,12 +1189,21 @@ def check_order():
 
     if result.get("ok") is True and not result.get("error"):
         if result.get("status") == "on_check":
+            with state_lock:
+                if not active_order or str(active_order.get("order_id")) != str(order.get("order_id")):
+                    return jsonify({"ok": False, "completed": False, "error": "active_order_changed"}), 409
+                previous_order = dict(active_order)
+                active_order["verification_pending"] = True
+                active_order["verification_pending_at"] = time.time()
+                if not save_worker_state():
+                    active_order = previous_order
+                    return jsonify({"ok": False, "completed": False, "error": "pending_state_save_failed"}), 500
             return jsonify({
                 "ok": True,
                 "completed": False,
                 "pending": True,
-                "message": "Vérification Instagram toujours en attente chez PR.SOCIAL.",
-                "order": order,
+                "message": "PR.SOCIAL vérifie encore cette tâche. Elle reste conservée.",
+                "order": dict(active_order),
                 "api": result
             })
 
@@ -1231,6 +1289,7 @@ def check_order():
 
 
 @app.post("/api/work/ignore")
+@serialize_order_operation
 def ignore_order():
     global active_order
 
