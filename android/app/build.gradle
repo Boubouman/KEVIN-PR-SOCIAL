@@ -9,6 +9,7 @@ android {
 
     defaultConfig {
         applicationId 'com.kevin.prsocial'
+        applicationIdSuffix '.offline'
         minSdk 24
         targetSdk 28
         versionCode 1

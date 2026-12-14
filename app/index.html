@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KEVIN PR SOCIAL</title>
 <style>
+#offlineModeBanner{padding:13px 16px;background:#7c2d12;color:#ffedd5;text-align:center;font-weight:bold;font-size:13px;border-bottom:1px solid #fb923c}
 *{box-sizing:border-box}
 body{margin:0;background:#080d18;color:#fff;font-family:Arial,sans-serif}
 header{padding:25px 20px;background:linear-gradient(135deg,#111d35,#172b50)}
@@ -25,11 +26,12 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div class="logo">KEVIN <span>PR SOCIAL</span></div>
 <div class="subtitle">SOCIAL TASKS • SMART ASSISTANT</div>
 </header>
+<div id="offlineModeBanner">MODE SIMULATION HORS LIGNE — aucune connexion PR.SOCIAL, aucune action Instagram réelle, aucune récompense.</div>
 <main>
 <div class="card">
 <h3>Bienvenue 👋</h3>
 <p style="color:#a8b7cc">Votre espace personnel de gestion PR SOCIAL.</p>
-<button onclick="chargerServices()">Connecter PR.SOCIAL</button>
+<button onclick="chargerServices()">Ouvrir le tableau de simulation</button>
 </div>
 <div class="card">
 <h3>📊 Tableau de bord</h3>
@@ -38,8 +40,6 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div class="stat">Commandes disponibles <span class="value" id="taskCount">0</span></div>
 <div class="stat">Actions restantes <span class="value" id="actionsRemaining">0</span></div>
 <div class="stat">Follow restantes <span class="value" id="followRemaining">0</span></div>
-<div class="stat">Like restantes <span class="value" id="likeRemaining">0</span></div>
-<div class="stat">Likes réalisés <span class="value" id="likeDone">0</span></div>
 <div class="stat">Abonnements réalisés <span class="value" id="followDone">0</span></div>
 <div class="stat">Actions suivies <span class="value" id="totalDone">0</span></div>
 <div class="stat">💰 Argent gagné <span class="value" id="earnedTotal">$0.00000</span></div>
@@ -51,6 +51,10 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div id="workMessage" style="color:#a8b7cc;margin:12px 0">Le travail automatique est désactivé.</div>
 <button id="startWorkButton" onclick="activerTravail()" style="background:#168b55;margin-bottom:10px">▶ ACTIVER LE TRAVAIL</button>
 <button id="stopWorkButton" onclick="arreterTravail()" style="background:#a83248">■ ARRÊTER LE TRAVAIL</button>
+<button id="verifySimulationButton" onclick="verifierTache()" disabled
+style="background:#168b55;margin-top:10px;opacity:.55">
+✓ TERMINER LA SIMULATION
+</button>
 <button id="releaseOldOrderButton" onclick="libererAncienneTache()" style="background:#b7791f;display:none;margin-top:10px">↪ LIBÉRER L’ANCIENNE TÂCHE</button>
 </div>
 <div class="card">
@@ -59,17 +63,16 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div id="serviceList" style="white-space:pre-line;color:#54b2ff;margin:15px 0"></div><button onclick="chargerServices()">Actualiser les tâches</button>
 </div>
 <div class="card">
-<h3>📸 Mes comptes Instagram associés</h3>
+<h3>📸 Mon compte Instagram</h3>
 <div style="margin:14px 0;padding:14px;border:1px solid #34465e;border-radius:12px">
-<label for="newInstagramAccounts" style="display:block;margin-bottom:8px">＋ Associer plusieurs comptes Instagram</label>
-<textarea id="newInstagramAccounts" rows="4" placeholder="nom_compte1&#10;@nom_compte2&#10;nom_compte3" style="width:100%;box-sizing:border-box;padding:12px;border-radius:8px;margin-bottom:10px"></textarea>
-<p style="color:#a8b7cc;font-size:13px">Entre un nom par ligne, ou sépare les noms par des virgules.</p>
-<button id="addInstagramAccountsButton" onclick="ajouterComptesInstagram()" style="background:#168b55">＋ ASSOCIER MES COMPTES</button>
+<p style="color:#a8b7cc">Compte Instagram configuré :</p>
+<strong style="font-size:18px;color:#54b2ff">@reinalove436</strong>
+<button id="addInstagramAccountsButton" onclick="ajouterComptesInstagram()" style="background:#168b55;margin-top:12px">＋ ASSOCIER MON COMPTE</button>
 <div id="addInstagramAccountsMessage" style="white-space:pre-line;color:#a8b7cc;margin-top:12px"></div>
 </div>
-<div id="accountList" style="white-space:pre-line;color:#54b2ff;margin:15px 0">Chargement des comptes...</div>
-<div id="accountPagination" style="margin:15px 0;text-align:center"></div>
-<button onclick="chargerComptes()">Actualiser les comptes</button>
+<div id="accountList" style="white-space:pre-line;color:#54b2ff;margin:15px 0">Chargement du compte...</div>
+<div id="accountPagination" style="display:none"></div>
+<button onclick="chargerComptes()">Actualiser mon compte</button>
 <button onclick="confirmerCompteInstagram()" style="background:#168b55;margin-top:10px">✓ CONFIRMER MON COMPTE INSTAGRAM</button>
 <div id="confirmationMessage" style="color:#a8b7cc;margin-top:12px"></div>
 </div>
@@ -89,7 +92,7 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div class="card">
 <h3>⚙️ Paramètres</h3>
 <p style="color:#a8b7cc">Configuration et préférences de l'application.</p>
-<button onclick="if(window.Android) Android.changerCleApi(); else alert('Fonction disponible dans l’application Android.')" style="background:#245b91;margin-top:10px">🔑 CHANGER MA CLÉ API</button>
+<button onclick="if(window.Android) Android.changerCleApi(); else alert('Fonction disponible dans l’application Android.')" style="background:#245b91;margin-top:10px">Clé API désactivée en simulation</button>
 </div>
 </main>
 <footer>KEVIN PR SOCIAL • VERSION 1.0</footer>
@@ -129,7 +132,7 @@ function lireStats() {
     try {
         const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
         return {
-            like: Math.max(0, Number(saved.like) || 0),
+            like: 0,
             follow: Math.max(0, Number(saved.follow) || 0),
             earned: Math.max(0, Number(saved.earned) || 0)
         };
@@ -150,10 +153,9 @@ function afficherEtatSynchronisation(message, couleur) {
 
 function afficherStats() {
     const valeur = recompensesSynchronisees;
-    document.getElementById("likeDone").textContent = valeur ? stats.like : "—";
     document.getElementById("followDone").textContent = valeur ? stats.follow : "—";
     document.getElementById("totalDone").textContent =
-        valeur ? stats.like + stats.follow : "—";
+        valeur ? stats.follow : "—";
     document.getElementById("earnedTotal").textContent =
         valeur ? "$" + Number(stats.earned || 0).toFixed(5) : "—";
     actualiserPanneauFlottant();
@@ -164,7 +166,7 @@ function actualiserPanneauFlottant() {
         typeof Android.mettreAJourStatsFlottantes !== "function") return;
 
     Android.mettreAJourStatsFlottantes(
-        Math.max(0, Math.floor(Number(stats.like) || 0)),
+        0,
         Math.max(0, Math.floor(Number(stats.follow) || 0)),
         Math.max(0, Number(stats.earned) || 0),
         Boolean(currentOrder),
@@ -177,7 +179,7 @@ const HISTORY_KEY = "kevin_pr_social_history";
 function lireHistorique() {
     try {
         const data = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-        return Array.isArray(data) ? data.slice(0, 100) : [];
+        return Array.isArray(data) ? data.filter(item => item && item.action === "follow").slice(0, 100) : [];
     } catch (e) {
         return [];
     }
@@ -207,7 +209,7 @@ function chargerBaseRecompenses() {
 
         const parsedStats = JSON.parse(savedStats);
         baseStats = {
-            like: Math.max(0, Number(parsedStats.like) || 0),
+            like: 0,
             follow: Math.max(0, Number(parsedStats.follow) || 0),
             earned: Math.max(0, Number(parsedStats.earned) || 0)
         };
@@ -235,7 +237,7 @@ async function synchroniserRecompenses() {
 
         result.records.forEach(item => {
             if (!item || typeof item !== "object") return;
-            if (item.action !== "like" && item.action !== "follow") return;
+            if (item.action !== "follow") return;
 
             const orderId = String(item.order_id || "").trim();
             if (!orderId || confirmed.has(orderId)) return;
@@ -255,12 +257,13 @@ async function synchroniserRecompenses() {
         const records = Array.from(confirmed.values());
 
         stats = {
-            like: records.filter(item => item.action === "like").length,
+            like: 0,
             follow: records.filter(item => item.action === "follow").length,
             earned: records.reduce((total, item) => total + item.reward, 0)
         };
 
         historique = records
+            .filter(item => item.action === "follow")
             .sort((a, b) => new Date(b.date) - new Date(a.date))
             .slice(0, 100);
 
@@ -293,9 +296,7 @@ function afficherHistorique() {
             "padding:12px;margin:8px 0;background:#1b2940;border-radius:10px";
 
         const type = document.createElement("div");
-        type.textContent = item.action === "like"
-            ? "❤️ Like Instagram réalisé"
-            : "👤 Follow Instagram réalisé";
+        type.textContent = "👤 Follow Instagram réalisé";
 
         const reward = document.createElement("div");
         reward.textContent = item.reward !== undefined
@@ -334,9 +335,9 @@ function effacerHistorique() {
 }
 
 function marquerRealise(action) {
-    if (action !== "like" && action !== "follow") return;
+    if (action !== "follow") return;
 
-    stats[action]++;
+    stats.follow++;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
 
     historique.unshift({
@@ -406,7 +407,10 @@ async function chargerServices() {
             throw new Error(result.data?.error || result.error || "Erreur API");
         }
 
-        const services = result.data?.services || [];
+        const services = (result.data?.services || []).filter(
+            service => service.platform === "instagram" &&
+                       service.action === "follow"
+        );
         const total = services.reduce(
             (sum, service) => sum + Number(service.available || 0), 0
         );
@@ -425,17 +429,10 @@ async function chargerServices() {
                 ? service.rates.reduce((n, rate) => n + Number(rate.actions || 0), 0)
                 : 0), 0);
 
-        const likes = services
-            .filter(service => service.action === "like")
-            .reduce((sum, service) => sum + (Array.isArray(service.rates)
-                ? service.rates.reduce((n, rate) => n + Number(rate.actions || 0), 0)
-                : 0), 0);
-
         count.textContent = total;
         document.getElementById("actionsRemaining").textContent = actions.toLocaleString("fr-FR");
         document.getElementById("followRemaining").textContent = follow.toLocaleString("fr-FR");
-        document.getElementById("likeRemaining").textContent = likes.toLocaleString("fr-FR");
-        status.textContent = "Connecté";
+        status.textContent = result.simulation === true ? "Simulation hors ligne" : "Connecté";
         afficherServices(services);
     } catch (error) {
         status.textContent = "Erreur";
@@ -443,198 +440,111 @@ async function chargerServices() {
         document.getElementById("taskCount").textContent = "0";
         document.getElementById("actionsRemaining").textContent = "0";
         document.getElementById("followRemaining").textContent = "0";
-        document.getElementById("likeRemaining").textContent = "0";
 
         list.textContent = "Connexion impossible : " + error.message;
     }
 }
 
-let comptesPage = 1;
-const comptesLimit = 100;
-
-async function chargerComptes(page = comptesPage) {
+async function chargerComptes() {
     const list = document.getElementById("accountList");
     const pagination = document.getElementById("accountPagination");
 
-    comptesPage = Math.max(1, Number(page) || 1);
-    list.textContent = "Chargement des comptes...";
+    list.textContent = "Chargement du compte @reinalove436...";
     pagination.replaceChildren();
 
     try {
-        const response = await fetch(
-            `/api/accounts?page=${comptesPage}&limit=${comptesLimit}`
-        );
+        const response = await fetch("/api/accounts?page=1&limit=500");
         const result = await response.json();
-
         const data = result.data || {};
 
         if (!response.ok || result.ok !== true || data.error || result.error) {
-            throw new Error(
-                data.error || result.error || "Erreur API"
-            );
+            throw new Error(data.error || result.error || "Erreur API");
         }
 
         const accounts = Array.isArray(data.accounts)
             ? data.accounts
             : [];
 
-        const totalValue = Number(data.total);
-        const hasTotal = data.total !== undefined &&
-            data.total !== null &&
-            Number.isFinite(totalValue) &&
-            totalValue >= 0;
+        const account = accounts.find(item => {
+            const username = item.username ||
+                item.account_identity ||
+                item.identity || "";
+            return String(username).replace(/^@/, "").trim().toLowerCase()
+                === "reinalove436";
+        });
 
-        const total = hasTotal ? totalValue : null;
-
-        const apiPage = Number(data.page);
-        if (Number.isInteger(apiPage) && apiPage > 0) {
-            comptesPage = apiPage;
-        }
-
-        const totalPages = hasTotal
-            ? Math.max(1, Math.ceil(total / comptesLimit))
-            : null;
-
-        const info = document.createElement("p");
-        info.textContent = hasTotal
-            ? "Page " + comptesPage + " / " + totalPages +
-              " — " + total + " compte(s) au total"
-            : "Page " + comptesPage + " — " +
-              accounts.length + " compte(s) affiché(s)";
-        pagination.appendChild(info);
-
-        const previous = document.createElement("button");
-        previous.textContent = "← Précédent";
-        previous.disabled = comptesPage <= 1;
-        previous.onclick = () => chargerComptes(comptesPage - 1);
-
-        const next = document.createElement("button");
-        next.textContent = "Suivant →";
-        next.disabled = hasTotal
-            ? comptesPage >= totalPages
-            : accounts.length < comptesLimit;
-        next.onclick = () => chargerComptes(comptesPage + 1);
-
-        pagination.append(previous, next);
-        list.replaceChildren();
-
-        if (!accounts.length) {
-            list.textContent = "Aucun compte sur cette page.";
+        if (!account) {
+            list.textContent =
+                "@reinalove436 n'apparaît pas encore dans les comptes associés. Utilise le bouton ASSOCIer MON COMPTE.";
             return;
         }
 
-        accounts.forEach(account => {
-            const card = document.createElement("div");
-            card.style.padding = "12px";
-            card.style.marginBottom = "10px";
-            card.style.border = "1px solid #34465e";
-            card.style.borderRadius = "10px";
+        const card = document.createElement("div");
+        card.style.padding = "12px";
+        card.style.marginBottom = "10px";
+        card.style.border = "1px solid #34465e";
+        card.style.borderRadius = "10px";
 
-            const username = account.username ||
-                account.account_identity ||
-                account.identity ||
-                "Compte Instagram";
+        const title = document.createElement("strong");
+        title.textContent = "@reinalove436";
+        card.appendChild(title);
 
-            const title = document.createElement("strong");
-            title.textContent = "@" + String(username).replace(/^@/, "");
-            card.appendChild(title);
+        const details = document.createElement("p");
+        details.style.margin = "8px 0 0";
+        details.style.lineHeight = "1.7";
 
-            const details = document.createElement("p");
-            details.style.margin = "8px 0 0";
-            details.style.lineHeight = "1.7";
+        const lines = [
+            "Statut : " + (account.status || "Inconnu"),
+            "Vérification : " + (account.check_status || "Non renseigné"),
+            "Abonnés : " + (account.followers ?? "Non renseigné"),
+            "Publications : " + (account.posts ?? "Non renseigné"),
+            "Tâches réalisées : " + (Number(account.tasks_completed) || 0)
+        ];
 
-            const status = account.status || "Inconnu";
-            const verification = account.check_status || "Non renseigné";
-            const followers = account.followers;
-            const posts = account.posts;
-            const completed = Number(account.tasks_completed || 0);
+        if (account.check_reason) {
+            lines.push("Motif : " + account.check_reason);
+        }
+        if (account.last_task_at) {
+            lines.push("Dernière tâche : " + account.last_task_at);
+        }
 
-            const lines = [
-                "Statut : " + status,
-                "Vérification : " + verification,
-                "Abonnés : " +
-                    (followers === null || followers === undefined
-                        ? "Non renseigné" : followers),
-                "Publications : " +
-                    (posts === null || posts === undefined
-                        ? "Non renseigné" : posts),
-                "Tâches réalisées : " +
-                    (Number.isFinite(completed) ? completed : 0)
-            ];
-
-            if (account.check_reason) {
-                lines.push("Motif : " + account.check_reason);
-            }
-
-            if (account.last_task_at) {
-                lines.push("Dernière tâche : " + account.last_task_at);
-            }
-
-            details.textContent = lines.join("\n");
-            card.appendChild(details);
-            list.appendChild(card);
-        });
+        details.textContent = lines.join("\n");
+        card.appendChild(details);
+        list.replaceChildren(card);
 
     } catch (error) {
         list.textContent =
-            "Impossible de charger les comptes : " + error.message;
-        pagination.replaceChildren();
+            "Impossible de charger le compte : " + error.message;
     }
 }
 
 
 async function ajouterComptesInstagram() {
-    const input = document.getElementById("newInstagramAccounts");
     const message = document.getElementById("addInstagramAccountsMessage");
     const button = document.getElementById("addInstagramAccountsButton");
 
-    const usernames = input.value
-        .split(/[\n,;]+/)
-        .map(name => name.trim().replace(/^@+/, ""))
-        .filter(Boolean);
-
-    const uniques = [...new Set(usernames)];
-
-    if (!uniques.length) {
-        message.textContent = "Entre au moins un nom Instagram.";
-        return;
-    }
-
-    if (uniques.length > 1000) {
-        message.textContent = "Maximum 1000 noms par demande.";
-        return;
-    }
-
     button.disabled = true;
-    message.textContent = "Association des comptes en cours...";
+    message.textContent = "Association de @reinalove436 en cours...";
 
     try {
         const response = await fetch("/api/accounts/add", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({usernames: uniques})
+            body: JSON.stringify({usernames: ["reinalove436"]})
         });
 
         const result = await response.json();
         const data = result.data || {};
 
         if (!response.ok || result.ok !== true) {
-            throw new Error(
-                data.error || result.error || "Association impossible"
-            );
+            throw new Error(data.error || result.error || "Association impossible");
         }
 
         const lines = ["Réponse PR.SOCIAL reçue."];
-
         for (const key of [
-            "added",
-            "reactivated",
-            "already_yours",
-            "taken",
-            "invalid",
-            "limit_reached",
-            "total_active",
-            "max_accounts"
+            "added", "reactivated", "already_yours",
+            "taken", "invalid", "limit_reached",
+            "total_active", "max_accounts"
         ]) {
             if (data[key] !== undefined) {
                 lines.push(key + " : " + JSON.stringify(data[key]));
@@ -642,8 +552,7 @@ async function ajouterComptesInstagram() {
         }
 
         message.textContent = lines.join("\n");
-        input.value = "";
-        await chargerComptes(1);
+        await chargerComptes();
 
     } catch (error) {
         message.textContent = "Erreur : " + error.message;
@@ -651,6 +560,7 @@ async function ajouterComptesInstagram() {
         button.disabled = false;
     }
 }
+
 
 async function confirmerCompteInstagram() {
     const message = document.getElementById("confirmationMessage");
@@ -899,13 +809,21 @@ async function envoyerCommande(url) {
     } catch (e) {
         throw new Error(
             "Réponse non JSON — HTTP " + response.status +
-            " — URL : " + response.url +
             " — Début : " + raw.slice(0, 180)
         );
     }
 
     if (!response.ok || result.ok !== true) {
-        throw new Error(result.error || "Erreur HTTP " + response.status);
+        const error = new Error(
+            result.error || "Erreur HTTP " + response.status
+        );
+        error.errorCode = result.error || null;
+        error.retryAfter = Number.isFinite(Number(result.retry_after))
+            ? Math.max(0, Number(result.retry_after))
+            : null;
+        error.apiData = result;
+        error.httpStatus = response.status;
+        throw error;
     }
 
     return result;
@@ -947,111 +865,75 @@ async function arreterTravail() {
 async function prendreProchaineTache() {
     if (!travailActif || currentOrder || tacheCompteIncompatible) return;
 
-    afficherEtatTravail("Réservation d'une tâche auprès de PR.SOCIAL...");
-
+    afficherEtatTravail("Préparation de la tâche fictive...");
     try {
         const result = await envoyerCommande("/api/work/next");
         currentOrder = result.order;
         verificationEnAttente = false;
+        const verifyButton = document.getElementById("verifySimulationButton");
+        if (verifyButton) {
+            verifyButton.disabled = true;
+            verifyButton.style.opacity = ".55";
+        }
 
-        if (!currentOrder || !currentOrder.url) {
-            throw new Error("Lien de tâche absent.");
+        if (!currentOrder || currentOrder.simulation !== true) {
+            throw new Error("La tâche reçue n'est pas identifiée comme simulation.");
+        }
+
+        if (verifyButton) {
+            verifyButton.disabled = false;
+            verifyButton.style.opacity = "1";
         }
 
         afficherEtatTravail(
-            "Tâche réservée : " + currentOrder.action +
-            ". Ouverture d'Instagram..."
+            "SIMULATION : tâche Follow fictive " + currentOrder.order_id +
+            " pour @reinalove436. Aucun lien Instagram ne sera ouvert. " +
+            "Appuie sur Vérifier la tâche pour terminer le test."
         );
-
-        window.location.href = currentOrder.url;
     } catch (error) {
-        afficherEtatTravail("Réservation impossible : " + error.message);
+        afficherEtatTravail("Simulation impossible : " + error.message);
     }
 }
 
 async function verifierTacheInterne() {
     if (!currentOrder || tacheCompteIncompatible) return;
 
-    afficherEtatTravail("Vérification de la tâche auprès de PR.SOCIAL...");
-
+    afficherEtatTravail("Clôture de la simulation locale...");
     try {
         const response = await fetch("/api/work/check", {method: "POST"});
         const result = await response.json();
 
-        if (result.pending) {
-            verificationEnAttente = true;
-            const retryAfter = Math.max(
-                15,
-                Number(result.retry_after) || 60
-            );
-            afficherEtatTravail(
-                "PR.SOCIAL vérifie encore ton action. Nouvelle vérification dans " +
-                retryAfter + " secondes..."
-            );
-            clearTimeout(verificationTimer);
-            verificationTimer = setTimeout(
-                verifierTache,
-                retryAfter * 1000
-            );
-            return;
-        }
-
-        if (result.completed === true) {
-            const action = currentOrder.action;
-            const retryAfter = Math.max(0, Number(currentOrder.retry_after || 0));
-            const reward = Math.max(0, Number(result.reward) || 0);
-            const account = currentOrder.account_identity ||
-                currentOrder.username || "Compte non identifié";
-
+        if (result.simulation_completed === true) {
             currentOrder = null;
             verificationEnAttente = false;
+            const verifyButton = document.getElementById("verifySimulationButton");
+            if (verifyButton) {
+                verifyButton.disabled = true;
+                verifyButton.style.opacity = ".55";
+            }
             clearTimeout(verificationTimer);
 
-            if (action === "like" || action === "follow") {
-                await synchroniserRecompenses();
+            try {
+                await envoyerCommande("/api/work/stop");
+            } catch (stopError) {
+                console.warn("Arrêt local :", stopError.message);
             }
 
+            travailActif = false;
             afficherEtatTravail(
-                "Tâche confirmée par PR.SOCIAL ! Récompense : $" +
-                Number(result.reward || 0).toFixed(5)
+                "TEST TERMINÉ : tâche fictive clôturée. Aucun Follow Instagram " +
+                "effectué et aucune récompense réelle (0 $)."
             );
-
-            if (travailActif) {
-                setTimeout(prendreProchaineTache, retryAfter * 1000);
-            }
             return;
         }
 
-        if (
-            result.error === "order_not_taken" ||
-            result.error === "account_not_linked" ||
-            result.error === "account_identity_invalid" ||
-            result.error === "no_active_order"
-        ) {
-            currentOrder = null;
-            verificationEnAttente = false;
-            clearTimeout(verificationTimer);
-
-            afficherEtatTravail(
-                "Tâche non confirmée : " +
-                result.error +
-                ". Elle a été retirée."
-            );
-
-            if (travailActif && result.error !== "no_active_order") {
-                setTimeout(prendreProchaineTache, 3000);
-            }
-            return;
+        if (!response.ok || result.ok !== true) {
+            throw new Error(result.error || "Réponse de simulation invalide");
         }
 
-        afficherEtatTravail(
-            "Tâche non confirmée : " +
-            (result.error || "vérification impossible") +
-            ". Vérifie ton action avant de continuer."
-        );
-
+        afficherEtatTravail("La réponse ne confirme pas une clôture de simulation.");
     } catch (error) {
-        afficherEtatTravail("Erreur de vérification : " + error.message);
+        afficherEtatTravail("Erreur pendant le test hors ligne : " + error.message);
     }
 }
 
@@ -1111,6 +993,12 @@ async function restaurerEtatTravail() {
         const result = await response.json();
 
         currentOrder = result.active_order || null;
+        const verifyButton = document.getElementById("verifySimulationButton");
+        if (verifyButton) {
+            const simulationActive = Boolean(currentOrder && currentOrder.simulation === true);
+            verifyButton.disabled = !simulationActive;
+            verifyButton.style.opacity = simulationActive ? "1" : ".55";
+        }
         tacheCompteIncompatible = Boolean(
             currentOrder && result.active_order_account_matches === false
         );
@@ -1123,7 +1011,7 @@ async function restaurerEtatTravail() {
             tacheCompteIncompatible
                 ? "ATTENTION : ancienne tâche liée à un autre compte. Libère-la avant de continuer."
                 : currentOrder
-                    ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
+                    ? "Une tâche de simulation est en cours. Termine-la avec le bouton ci-dessous."
                     : travailActif
                         ? "Travail actif. Recherche d'une tâche..."
                         : "Le travail automatique est désactivé."
@@ -1137,7 +1025,34 @@ async function restaurerEtatTravail() {
     }
 }
 
-window.addEventListener("DOMContentLoaded", () => { restaurerEtatTravail(); afficherStats(); afficherHistorique(); synchroniserRecompenses(); chargerServices(); chargerComptes(); afficherTachesPerso(); });
+window.addEventListener("DOMContentLoaded", () => {
+    const verifyButton = document.getElementById("verifySimulationButton");
+    if (verifyButton) {
+        verifyButton.disabled = true;
+        verifyButton.style.opacity = ".55";
+    }
+    const addButton = document.getElementById("addInstagramAccountsButton");
+    const confirmButton = document.querySelector('button[onclick="confirmerCompteInstagram()"]');
+    const apiButton = document.querySelector('button[onclick*="changerCleApi"]');
+
+    if (addButton) {
+        addButton.disabled = true;
+        addButton.textContent = "Association désactivée en simulation";
+    }
+    if (confirmButton) {
+        confirmButton.disabled = true;
+        confirmButton.textContent = "Confirmation désactivée en simulation";
+    }
+    if (apiButton) apiButton.disabled = true;
+
+    restaurerEtatTravail();
+    afficherStats();
+    afficherHistorique();
+    synchroniserRecompenses();
+    chargerServices();
+    chargerComptes();
+    afficherTachesPerso();
+});
 </script>
 
 </body>

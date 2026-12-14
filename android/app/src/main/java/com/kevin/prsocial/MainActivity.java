@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
 
     private static final String PREFS = "kevin_pr_secure";
     private static final String TOKEN_KEY = "encrypted_api_token";
+    private static final boolean OFFLINE_TEST_MODE = true;
     private static final String KEY_ALIAS = "KevinPRSocialTokenKey";
     private static final String SERVER_URL = "http://127.0.0.1:5000/";
     private static volatile String localAuthToken;
@@ -132,11 +133,15 @@ public class MainActivity extends Activity {
 
         setContentView(webView);
 
-        String token = lireToken();
-        if (token == null || token.isEmpty()) {
-            demanderToken();
+        if (OFFLINE_TEST_MODE) {
+            demarrerBackend("");
         } else {
-            demarrerBackend(token);
+            String token = lireToken();
+            if (token == null || token.isEmpty()) {
+                demanderToken();
+            } else {
+                demarrerBackend(token);
+            }
         }
     }
 
@@ -279,6 +284,7 @@ public class MainActivity extends Activity {
 
     @JavascriptInterface
     public void changerCleApi() {
+        if (OFFLINE_TEST_MODE) return;
         runOnUiThread(() -> {
             EditText input = new EditText(MainActivity.this);
             input.setSingleLine(true);
@@ -384,7 +390,8 @@ public class MainActivity extends Activity {
                                 "reinalove436",
                                 "https://api.pr.social/api/v1",
                                 html.getAbsolutePath(),
-                                localToken
+                                localToken,
+                                Boolean.valueOf(OFFLINE_TEST_MODE)
                         );
 
                         module.callAttr("start_server");
@@ -489,13 +496,13 @@ public class MainActivity extends Activity {
 
     private WindowManager fenetreFlottante;
     private View panneauFlottant;
-    private TextView flottantStatut, flottantLikes, flottantFollows;
+    private TextView flottantStatut, flottantFollows;
     private TextView flottantTerminees, flottantGains;
     private TextView flottantDiagnosticRegistre;
     private TextView flottantDiagnosticTotal;
     private TextView flottantDiagnosticEtat;
     private GraphiqueFlottant graphiqueFlottant;
-    private int nombreLikes = 0, nombreFollows = 0;
+    private int nombreFollows = 0;
     private double gainsFlottants = 0;
     private boolean tacheEnCours = false, tacheEnAttente = false;
 
@@ -527,14 +534,12 @@ public class MainActivity extends Activity {
             int likes, int follows, double earned,
             boolean enCours, boolean enAttente) {
         runOnUiThread(() -> {
-            nombreLikes = Math.max(0, likes);
             nombreFollows = Math.max(0, follows);
             gainsFlottants = Math.max(0, earned);
             tacheEnCours = enCours;
             tacheEnAttente = enAttente;
 
-            int terminees = nombreLikes + nombreFollows;
-            if (flottantLikes != null) flottantLikes.setText("❤️ Likes : " + nombreLikes);
+            int terminees = nombreFollows;
             if (flottantFollows != null) flottantFollows.setText("👤 Abonnements : " + nombreFollows);
             if (flottantTerminees != null) flottantTerminees.setText("✓ Terminées : " + terminees);
             if (flottantGains != null) flottantGains.setText(String.format(
@@ -880,7 +885,6 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, dp(175)));
 
-        flottantLikes = new TextView(this);
         flottantFollows = new TextView(this);
         flottantTerminees = new TextView(this);
         flottantGains = new TextView(this);
@@ -893,7 +897,7 @@ public class MainActivity extends Activity {
         flottantDiagnosticEtat.setText("DIAGNOSTIC : En attente");
 
         TextView[] lignes = {
-            flottantLikes, flottantFollows, flottantTerminees, flottantGains,
+            flottantFollows, flottantTerminees, flottantGains,
             flottantDiagnosticRegistre, flottantDiagnosticTotal,
             flottantDiagnosticEtat
         };
@@ -1025,7 +1029,7 @@ public class MainActivity extends Activity {
         panneauFlottant = panneau;
         try {
             fenetreFlottante.addView(panneauFlottant, params);
-            mettreAJourStatsFlottantes(nombreLikes, nombreFollows,
+            mettreAJourStatsFlottantes(0, nombreFollows,
                     gainsFlottants, tacheEnCours, tacheEnAttente);
             actualiserDiagnosticFlottant();
             actualiserRecompensesGraphique();
@@ -1043,7 +1047,6 @@ public class MainActivity extends Activity {
             }
             panneauFlottant = null;
             flottantStatut = null;
-            flottantLikes = null;
             flottantFollows = null;
             flottantTerminees = null;
             flottantGains = null;

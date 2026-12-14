@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import hmac
 from pathlib import Path
 from threading import Lock
@@ -27,14 +28,13 @@ API_BASE = os.getenv(
 ).rstrip("/")
 
 API_TOKEN = os.getenv("PRSOCIAL_API_TOKEN", "")
-ACCOUNT_IDENTITY = os.getenv(
-    "PRSOCIAL_ACCOUNT_IDENTITY",
-    "reinalove436"
-)
+OFFLINE_TEST_MODE = False
+ACCOUNT_IDENTITY = "reinalove436"
 
 work_enabled = False
 active_order = None
 service_cursor = 0
+api_cooldowns = {}
 state_lock = Lock()
 order_request_in_progress = False
 
@@ -63,6 +63,8 @@ REWARDS_FILE = STATE_FILE.with_name(".confirmed_rewards.json")
 
 def save_confirmed_reward(order, reward):
     """Enregistre une récompense par commande et compte sans perdre l'historique."""
+    if not isinstance(order, dict) or order.get("action") != "follow":
+        return False
     import math
 
     order_id = str(order.get("order_id") or "").strip()
@@ -135,27 +137,119 @@ def save_confirmed_reward(order, reward):
 
 def configure_android(data_dir, api_token, account_identity="reinalove436",
                      api_base="https://api.pr.social/api/v1", html_path=None,
-                     local_auth_token=None):
+                     local_auth_token=None, offline_test_mode=False):
     """Configuration transmise par l'application Android au démarrage."""
-    global STATE_FILE, REWARDS_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE, LOCAL_AUTH_TOKEN
+    global STATE_FILE, REWARDS_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE, LOCAL_AUTH_TOKEN, OFFLINE_TEST_MODE
+    global work_enabled, active_order, service_cursor, api_cooldowns, order_request_in_progress
     private_dir = Path(data_dir)
     private_dir.mkdir(parents=True, exist_ok=True)
     STATE_FILE = private_dir / ".worker_state.json"
     REWARDS_FILE = private_dir / ".confirmed_rewards.json"
     API_TOKEN = api_token or ""
-    ACCOUNT_IDENTITY = account_identity or "reinalove436"
+    ACCOUNT_IDENTITY = "reinalove436"
     API_BASE = (api_base or "https://api.pr.social/api/v1").rstrip("/")
     HTML_FILE = Path(html_path) if html_path else None
     LOCAL_AUTH_TOKEN = local_auth_token or ""
-    restore_worker_state()
+    OFFLINE_TEST_MODE = bool(offline_test_mode)
+
+    if OFFLINE_TEST_MODE:
+        STATE_FILE = private_dir / ".offline_test_worker_state.json"
+        REWARDS_FILE = private_dir / ".offline_test_rewards.json"
+        API_TOKEN = ""
+        work_enabled = False
+        active_order = None
+        service_cursor = 0
+        api_cooldowns = {}
+        order_request_in_progress = False
+    else:
+        restore_worker_state()
+
     return True
+
+
+def enregistrer_api_cooldown(error_data, service_id=None):
+    """Enregistre uniquement les cooldowns PR.SOCIAL avec retry_after valide."""
+    global api_cooldowns
+
+    if not isinstance(error_data, dict):
+        return {"saved": False, "reason": "invalid_error"}
+
+    code = str(error_data.get("error", error_data.get("code", ""))).lower()
+    raw = error_data.get("retry_after")
+
+    if isinstance(raw, bool):
+        return {"saved": False, "reason": "retry_after_missing"}
+
+    try:
+        seconds = int(raw)
+        if seconds < 0 or str(raw).strip() != str(seconds):
+            raise ValueError
+    except (TypeError, ValueError):
+        return {"saved": False, "reason": "retry_after_invalid"}
+
+    scope = None
+    key = None
+
+    if code == "flood":
+        scope, key = "global", "global"
+    elif code in ("account_limit", "account_paused"):
+        scope, key = "account", "account"
+    elif code == "empty" and service_id is not None:
+        scope, key = "service", str(service_id)
+    else:
+        return {"saved": False, "reason": "error_not_cooldown"}
+
+    with state_lock:
+        if scope == "service":
+            services = api_cooldowns.setdefault("services", {})
+            if not isinstance(services, dict):
+                services = {}
+                api_cooldowns["services"] = services
+            services[key] = time.time() + seconds
+        else:
+            api_cooldowns[key] = time.time() + seconds
+
+        saved = save_worker_state()
+
+    return {
+        "saved": saved,
+        "scope": scope,
+        "seconds": seconds,
+        "reason": code
+    }
+
+
+def api_cooldown_remaining(service_id=None):
+    """Retourne le délai restant applicable, sans créer de délai artificiel."""
+    now = time.time()
+    candidates = []
+
+    for key in ("global", "account"):
+        try:
+            until = float(api_cooldowns.get(key, 0))
+            if until > now:
+                candidates.append(until)
+        except (TypeError, ValueError):
+            pass
+
+    services = api_cooldowns.get("services", {})
+    if service_id is not None and isinstance(services, dict):
+        try:
+            until = float(services.get(str(service_id), 0))
+            if until > now:
+                candidates.append(until)
+        except (TypeError, ValueError):
+            pass
+
+    return max(0, int(max(candidates) - now + 0.999)) if candidates else 0
 
 
 def save_worker_state():
     state = {
         "work_enabled": work_enabled,
         "active_order": active_order,
-        "service_cursor": service_cursor
+        "service_cursor": service_cursor,
+        "api_cooldowns": api_cooldowns
     }
     temporary_file = STATE_FILE.with_name(".worker_state.json.tmp")
     try:
@@ -170,7 +264,7 @@ def save_worker_state():
 
 
 def restore_worker_state():
-    global work_enabled, active_order, service_cursor
+    global work_enabled, active_order, service_cursor, api_cooldowns
 
     try:
         state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -180,15 +274,46 @@ def restore_worker_state():
         work_enabled = False  # Redémarrage : reprise uniquement après action manuelle
 
         order = state.get("active_order")
-        if isinstance(order, dict) and order.get("order_id") and order.get("url"):
+        if (isinstance(order, dict) and order.get("action") == "follow"
+                and order.get("order_id") and order.get("url")
+                and order_matches_configured_account(order)):
             active_order = order
 
         service_cursor = max(0, int(state.get("service_cursor", 0)))
+        raw_cooldowns = state.get("api_cooldowns", {})
+        now = time.time()
+        api_cooldowns = {}
+
+        if isinstance(raw_cooldowns, dict):
+            for scope in ("global", "account"):
+                value = raw_cooldowns.get(scope)
+                try:
+                    until = float(value)
+                    if until > now:
+                        api_cooldowns[scope] = until
+                except (TypeError, ValueError):
+                    pass
+
+            raw_services = raw_cooldowns.get("services", {})
+            if isinstance(raw_services, dict):
+                valid_services = {}
+                for service_id, value in raw_services.items():
+                    try:
+                        sid = str(int(service_id))
+                        until = float(value)
+                        if int(service_id) > 0 and until > now:
+                            valid_services[sid] = until
+                    except (TypeError, ValueError, OverflowError):
+                        pass
+
+                if valid_services:
+                    api_cooldowns["services"] = valid_services
+
+        # Réécrit l'état restauré sans les délais expirés ou invalides.
+        save_worker_state()
     except (OSError, ValueError, TypeError):
         pass
 
-
-restore_worker_state()
 
 
 def set_api_token(api_token):
@@ -197,7 +322,20 @@ def set_api_token(api_token):
     return bool(API_TOKEN)
 
 
+def _api_retry_after(response):
+    if response.status_code != 429:
+        return None
+
+    value = response.headers.get("Retry-After")
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return None
+
+
 def api_get(endpoint, params=None):
+    if OFFLINE_TEST_MODE:
+        return None, {"error": "offline_test_mode"}, 503
     if not API_TOKEN:
         return None, {"error": "api_token_not_configured"}, 503
 
@@ -211,13 +349,26 @@ def api_get(endpoint, params=None):
             params=query,
             timeout=20
         )
+        retry_after = _api_retry_after(response)
+
         try:
             data = response.json()
         except ValueError:
-            return None, {"error": "invalid_api_response"}, 502
+            error = {"error": "invalid_api_response"}
+            if retry_after is not None:
+                error["retry_after"] = retry_after
+            return None, error, response.status_code if response.status_code >= 400 else 502
 
         if not isinstance(data, dict):
             return None, {"error": "invalid_api_response"}, 502
+
+        if retry_after is not None and "retry_after" not in data:
+            data["retry_after"] = retry_after
+
+        if response.status_code != 200:
+            error = dict(data)
+            error.setdefault("error", f"http_{response.status_code}")
+            return None, error, response.status_code
 
         return data, None, response.status_code
 
@@ -225,9 +376,10 @@ def api_get(endpoint, params=None):
         return None, {"error": "prsocial_connection_failed"}, 502
 
 
-
 def api_post(endpoint, payload=None, params=None):
     """Envoie une requête POST JSON à l'API officielle PR.SOCIAL."""
+    if OFFLINE_TEST_MODE:
+        return None, {"error": "offline_test_mode"}, 503
     if not API_TOKEN:
         return None, {"error": "api_token_not_configured"}, 503
 
@@ -242,18 +394,32 @@ def api_post(endpoint, payload=None, params=None):
             json=payload or {},
             timeout=30
         )
+        retry_after = _api_retry_after(response)
+
         try:
             data = response.json()
         except ValueError:
-            return None, {"error": "invalid_api_response"}, 502
+            error = {"error": "invalid_api_response"}
+            if retry_after is not None:
+                error["retry_after"] = retry_after
+            return None, error, response.status_code if response.status_code >= 400 else 502
 
         if not isinstance(data, dict):
             return None, {"error": "invalid_api_response"}, 502
+
+        if retry_after is not None and "retry_after" not in data:
+            data["retry_after"] = retry_after
+
+        if response.status_code != 200:
+            error = dict(data)
+            error.setdefault("error", f"http_{response.status_code}")
+            return None, error, response.status_code
 
         return data, None, response.status_code
 
     except requests.RequestException:
         return None, {"error": "prsocial_connection_failed"}, 502
+
 
 @app.get("/")
 def home():
@@ -287,6 +453,20 @@ def health():
 
 @app.get("/api/services")
 def services():
+    if OFFLINE_TEST_MODE:
+        return jsonify({
+            "ok": True,
+            "status": 200,
+            "simulation": True,
+            "data": {"services": [{
+                "service_id": 999999,
+                "platform": "instagram",
+                "action": "follow",
+                "available": 1,
+                "delay": 15,
+                "reward": 0
+            }]}
+        })
     data, error, status = api_get("services")
     if error:
         return jsonify({"ok": False, **error}), status
@@ -317,6 +497,21 @@ def accounts():
 
     limit = min(limit, 500)
 
+    if OFFLINE_TEST_MODE:
+        return jsonify({
+            "ok": True,
+            "status": 200,
+            "simulation": True,
+            "data": {"accounts": [{
+                "username": ACCOUNT_IDENTITY,
+                "status": "demo",
+                "check_status": "offline_test",
+                "followers": 0,
+                "posts": 0,
+                "tasks_completed": 0
+            }]}
+        })
+
     data, error, status = api_get("accounts", {
         "platform": "instagram",
         "page": page,
@@ -334,8 +529,58 @@ def accounts():
 
 
 
+@app.get("/api/accounts/limits")
+def account_limits():
+    if OFFLINE_TEST_MODE:
+        return jsonify({
+            "ok": True,
+            "status": 200,
+            "simulation": True,
+            "data": {"accounts": []}
+        })
+    data, error, status = api_get("accounts/limits", {
+        "usernames": ACCOUNT_IDENTITY
+    })
+
+    if error:
+        return jsonify({"ok": False, **error}), status
+
+    if not isinstance(data, dict) or data.get("error"):
+        return jsonify({
+            "ok": False,
+            "error": data.get("error", "invalid_limits_response")
+            if isinstance(data, dict) else "invalid_limits_response",
+            "data": data if isinstance(data, dict) else None
+        }), 409
+
+    accounts = data.get("accounts")
+    if not isinstance(accounts, list):
+        return jsonify({
+            "ok": False,
+            "error": "invalid_limits_response"
+        }), 502
+
+    filtered = [
+        account for account in accounts
+        if isinstance(account, dict)
+        and str(account.get("username", "")).strip().lstrip("@").lower()
+        == ACCOUNT_IDENTITY.lower()
+    ]
+
+    return jsonify({
+        "ok": True,
+        "status": status,
+        "data": {
+            **data,
+            "accounts": filtered
+        }
+    }), 200
+
+
 @app.post("/api/accounts/add")
 def add_accounts():
+    if OFFLINE_TEST_MODE:
+        return jsonify({"ok": False, "error": "offline_test_mode"}), 503
     if not API_TOKEN:
         return jsonify({"ok": False, "error": "api_token_not_configured"}), 503
 
@@ -360,6 +605,15 @@ def add_accounts():
 
     if not cleaned:
         return jsonify({"ok": False, "error": "no_valid_usernames"}), 400
+
+    if any(name.lower() != ACCOUNT_IDENTITY.lower() for name in cleaned):
+        return jsonify({
+            "ok": False,
+            "error": "only_configured_instagram_account_allowed",
+            "account": ACCOUNT_IDENTITY
+        }), 403
+
+    cleaned = [ACCOUNT_IDENTITY]
 
     if len(cleaned) > 1000:
         return jsonify({"ok": False, "error": "maximum_1000_usernames_per_request"}), 400
@@ -390,6 +644,8 @@ def add_accounts():
 
 @app.get("/api/accounts/confirm")
 def confirm_account():
+    if OFFLINE_TEST_MODE:
+        return jsonify({"ok": False, "error": "offline_test_mode"}), 503
     # Ne confirmer que le compte Instagram configuré.
     data, error, status = api_get("accounts/confirm", {
         "usernames": ACCOUNT_IDENTITY,
@@ -449,7 +705,7 @@ def diagnostics():
             records = [r for r in records if isinstance(r, dict)]
             valid = [
                 r for r in records
-                if r.get("action") in ("like", "follow")
+                if r.get("action") == "follow"
                 and str(r.get("order_id") or "").strip()
             ]
             total = sum(
@@ -460,7 +716,6 @@ def diagnostics():
                 "ok": True,
                 "registry": "available",
                 "total_records": len(valid),
-                "likes": sum(r["action"] == "like" for r in valid),
                 "follows": sum(r["action"] == "follow" for r in valid),
                 "earned": round(total, 8),
                 "active_order": active_order is not None,
@@ -471,7 +726,6 @@ def diagnostics():
                 "ok": True,
                 "registry": "not_created",
                 "total_records": 0,
-                "likes": 0,
                 "follows": 0,
                 "earned": 0,
                 "active_order": active_order is not None,
@@ -550,6 +804,33 @@ def work_status():
 def next_order():
     global active_order, service_cursor, order_request_in_progress
 
+    if OFFLINE_TEST_MODE:
+        with state_lock:
+            if not work_enabled:
+                return jsonify({"ok": False, "error": "work_stopped"}), 409
+            if active_order:
+                return jsonify({"ok": True, "existing": True, "order": active_order})
+            active_order = {
+                "order_id": "SIMULATION-001",
+                "url": "",
+                "service_id": 999999,
+                "action": "follow",
+                "reward": 0,
+                "retry_after": 0,
+                "account_identity": ACCOUNT_IDENTITY,
+                "account": ACCOUNT_IDENTITY,
+                "simulation": True
+            }
+            if not save_worker_state():
+                active_order = None
+                return jsonify({"ok": False, "error": "simulation_state_save_failed"}), 500
+            return jsonify({
+                "ok": True,
+                "existing": False,
+                "simulation": True,
+                "order": active_order
+            })
+
     with state_lock:
         if not work_enabled:
             return jsonify({"ok": False, "error": "work_stopped"}), 409
@@ -565,6 +846,14 @@ def next_order():
                 "existing": True,
                 "order": active_order
             })
+        cooldown_remaining = api_cooldown_remaining()
+        if cooldown_remaining > 0:
+            return jsonify({
+                "ok": False,
+                "error": "api_cooldown_active",
+                "retry_after": cooldown_remaining
+            }), 429
+
         if order_request_in_progress:
             return jsonify({
                 "ok": False,
@@ -590,7 +879,7 @@ def next_order():
                 continue
             if service.get("platform") != "instagram":
                 continue
-            if service.get("action") not in ("like", "follow"):
+            if service.get("action") != "follow":
                 continue
 
             try:
@@ -613,6 +902,25 @@ def next_order():
 
         available_services.sort(key=lambda item: item["service_id"])
 
+        eligible_services = []
+        cooldown_waits = []
+
+        for service in available_services:
+            remaining = api_cooldown_remaining(service["service_id"])
+            if remaining > 0:
+                cooldown_waits.append(remaining)
+            else:
+                eligible_services.append(service)
+
+        if not eligible_services:
+            return jsonify({
+                "ok": False,
+                "error": "service_cooldowns_active",
+                "retry_after": min(cooldown_waits) if cooldown_waits else 0
+            }), 429
+
+        available_services = eligible_services
+
         with state_lock:
             selected = available_services[
                 service_cursor % len(available_services)
@@ -625,6 +933,7 @@ def next_order():
         })
 
         if error:
+            enregistrer_api_cooldown(error, selected["service_id"])
             return jsonify({"ok": False, **error}), status
 
         if not isinstance(result, dict):
@@ -636,13 +945,23 @@ def next_order():
         order_data = result.get("response")
 
         if not isinstance(order_data, dict):
-            api_error = result.get("error", "invalid_order_response")
-            retry_after = result.get("retry_after", 0)
+            if result.get("error"):
+                enregistrer_api_cooldown(result, selected["service_id"])
 
-            try:
-                retry_after = max(0, int(retry_after or 0))
-            except (TypeError, ValueError):
-                retry_after = 0
+            api_error = result.get("error", "invalid_order_response")
+            raw_retry_after = result.get("retry_after")
+            if isinstance(raw_retry_after, bool):
+                retry_after = None
+                retry_after_valid = False
+            else:
+                try:
+                    retry_after = int(raw_retry_after)
+                    if retry_after < 0 or str(raw_retry_after).strip() != str(retry_after):
+                        raise ValueError
+                    retry_after_valid = True
+                except (TypeError, ValueError):
+                    retry_after = None
+                    retry_after_valid = False
 
             return jsonify({
                 "ok": False,
@@ -679,16 +998,22 @@ def next_order():
                 "error": "invalid_order_reward"
             }), 502
 
-        try:
-            retry_after = max(
-                0,
-                int(order_data.get(
-                    "retry_after",
-                    selected.get("delay", 0)
-                ) or 0)
-            )
-        except (TypeError, ValueError):
-            retry_after = 0
+        raw_retry_after = order_data.get("retry_after")
+        if raw_retry_after is None:
+            raw_retry_after = selected.get("delay")
+
+        if isinstance(raw_retry_after, bool):
+            retry_after = None
+            retry_after_valid = False
+        else:
+            try:
+                retry_after = int(raw_retry_after)
+                if retry_after < 0 or str(raw_retry_after).strip() != str(retry_after):
+                    raise ValueError
+                retry_after_valid = True
+            except (TypeError, ValueError):
+                retry_after = None
+                retry_after_valid = False
 
         new_order = {
             "order_id": order_id,
@@ -718,7 +1043,7 @@ def next_order():
         if not continue_work:
             ignored, ignore_error, ignore_status = api_get("ignore", {
                 "order_id": order_id,
-                "account_identity": account
+                "account_identity": ACCOUNT_IDENTITY
             })
 
             if (
@@ -755,6 +1080,23 @@ def next_order():
 def check_order():
     global active_order
 
+    if OFFLINE_TEST_MODE:
+        with state_lock:
+            if not active_order or not active_order.get("simulation"):
+                return jsonify({"ok": False, "error": "no_active_simulation"}), 404
+            previous_order = active_order
+            active_order = None
+            if not save_worker_state():
+                active_order = previous_order
+                return jsonify({"ok": False, "error": "simulation_state_save_failed"}), 500
+            return jsonify({
+                "ok": True,
+                "completed": False,
+                "simulation_completed": True,
+                "reward": 0,
+                "message": "Simulation clôturée. Aucune action Instagram ni récompense réelle."
+            })
+
     with state_lock:
         order = dict(active_order) if active_order else None
 
@@ -763,6 +1105,13 @@ def check_order():
             "ok": False,
             "error": "no_active_order"
         }), 404
+
+    if order.get("action") != "follow":
+        return jsonify({
+            "ok": False,
+            "completed": False,
+            "error": "active_order_not_follow"
+        }), 409
 
     account = str(
         order.get("account_identity") or order.get("account") or ""
@@ -791,19 +1140,13 @@ def check_order():
             "error": "invalid_check_response"
         }), 502
 
-    if result.get("ok") is True:
+    if result.get("ok") is True and not result.get("error"):
         if result.get("status") == "on_check":
-            try:
-                retry_after = max(15, int(result.get("retry_after", 60) or 60))
-            except (TypeError, ValueError):
-                retry_after = 60
-
             return jsonify({
                 "ok": True,
                 "completed": False,
                 "pending": True,
-                "retry_after": retry_after,
-                "message": "Vérification Instagram en attente.",
+                "message": "Vérification Instagram toujours en attente chez PR.SOCIAL.",
                 "order": order,
                 "api": result
             })
@@ -893,6 +1236,15 @@ def check_order():
 def ignore_order():
     global active_order
 
+    if OFFLINE_TEST_MODE:
+        with state_lock:
+            previous_order = active_order
+            active_order = None
+            if not save_worker_state():
+                active_order = previous_order
+                return jsonify({"ok": False, "error": "simulation_state_save_failed"}), 500
+            return jsonify({"ok": True, "released": True, "simulation": True})
+
     with state_lock:
         order = dict(active_order) if active_order else None
 
@@ -902,7 +1254,19 @@ def ignore_order():
             "error": "no_active_order"
         }), 404
 
+    if order.get("action") != "follow":
+        return jsonify({
+            "ok": False,
+            "error": "active_order_not_follow"
+        }), 409
+
     original_account = normalized_order_account(order)
+    if original_account != ACCOUNT_IDENTITY.strip().lstrip("@").lower():
+        return jsonify({
+            "ok": False,
+            "error": "active_order_account_mismatch"
+        }), 409
+
     if not original_account:
         return jsonify({
             "ok": False,
@@ -966,49 +1330,6 @@ def ignore_order():
 
 
 def start_server():
-    global active_order
-
-    with state_lock:
-        order = dict(active_order) if active_order else None
-
-    if not order:
-        return jsonify({
-            "ok": False,
-            "error": "no_active_order"
-        }), 404
-
-    original_account = str(
-        order.get("account_identity") or order.get("account") or ""
-    ).strip().lstrip("@").lower()
-
-    if not original_account:
-        return jsonify({
-            "ok": False,
-            "error": "order_account_missing"
-        }), 409
-
-    result, error, status = api_get("ignore", {
-        "order_id": order["order_id"],
-        "account_identity": original_account
-    })
-
-    if error:
-        return jsonify({"ok": False, **error}), status
-
-    if result.get("ok") is True:
-        with state_lock:
-            if active_order and active_order["order_id"] == order["order_id"]:
-                active_order = None
-                save_worker_state()
-        return jsonify({"ok": True, "released": True})
-
-    return jsonify({
-        "ok": False,
-        "error": result.get("error", "ignore_failed")
-    }), 409
-
-
-def start_server():
     """Point d'entrée appelé depuis Android/Chaquopy."""
     app.run(
         host="127.0.0.1",
@@ -1020,4 +1341,5 @@ def start_server():
 
 
 if __name__ == "__main__":
+    restore_worker_state()
     start_server()
