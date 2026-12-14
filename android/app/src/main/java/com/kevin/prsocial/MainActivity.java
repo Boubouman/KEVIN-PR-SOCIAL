@@ -58,7 +58,6 @@ public class MainActivity extends Activity {
 
     private static final String PREFS = "kevin_pr_secure";
     private static final String TOKEN_KEY = "encrypted_api_token";
-    private static final boolean OFFLINE_TEST_MODE = true;
     private static final String KEY_ALIAS = "KevinPRSocialTokenKey";
     private static final String SERVER_URL = "http://127.0.0.1:5000/";
     private static volatile String localAuthToken;
@@ -133,15 +132,11 @@ public class MainActivity extends Activity {
 
         setContentView(webView);
 
-        if (OFFLINE_TEST_MODE) {
-            demarrerBackend("");
+        String token = lireToken();
+        if (token == null || token.isEmpty()) {
+            demanderToken();
         } else {
-            String token = lireToken();
-            if (token == null || token.isEmpty()) {
-                demanderToken();
-            } else {
-                demarrerBackend(token);
-            }
+            demarrerBackend(token);
         }
     }
 
@@ -284,7 +279,6 @@ public class MainActivity extends Activity {
 
     @JavascriptInterface
     public void changerCleApi() {
-        if (OFFLINE_TEST_MODE) return;
         runOnUiThread(() -> {
             EditText input = new EditText(MainActivity.this);
             input.setSingleLine(true);
@@ -390,8 +384,7 @@ public class MainActivity extends Activity {
                                 "reinalove436",
                                 "https://api.pr.social/api/v1",
                                 html.getAbsolutePath(),
-                                localToken,
-                                Boolean.valueOf(OFFLINE_TEST_MODE)
+                                localToken
                         );
 
                         module.callAttr("start_server");

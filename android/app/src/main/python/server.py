@@ -153,8 +153,6 @@ def configure_android(data_dir, api_token, account_identity="reinalove436",
     OFFLINE_TEST_MODE = bool(offline_test_mode)
 
     if OFFLINE_TEST_MODE:
-        STATE_FILE = private_dir / ".offline_test_worker_state.json"
-        REWARDS_FILE = private_dir / ".offline_test_rewards.json"
         API_TOKEN = ""
         work_enabled = False
         active_order = None
