@@ -590,7 +590,7 @@ def next_order():
                 continue
             if service.get("platform") != "instagram":
                 continue
-            if service.get("action") != "follow":
+            if service.get("action") not in ("like", "follow"):
                 continue
 
             try:
@@ -608,7 +608,7 @@ def next_order():
         if not available_services:
             return jsonify({
                 "ok": False,
-                "error": "no_instagram_follow_tasks_available"
+                "error": "no_instagram_tasks_available"
             }), 404
 
         available_services.sort(key=lambda item: item["service_id"])
@@ -696,7 +696,7 @@ def next_order():
             "service_id": order_data.get(
                 "service_id", selected["service_id"]
             ),
-            "action": "follow",
+            "action": selected.get("action"),
             "reward": reward,
             "retry_after": retry_after,
             "account_identity": ACCOUNT_IDENTITY,
