@@ -159,7 +159,13 @@ public class MainActivity extends Activity {
                 && ("instagram.com".equalsIgnoreCase(host)
                 || host.toLowerCase().endsWith(".instagram.com"))) {
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                Intent intentLemur = new Intent(Intent.ACTION_VIEW, uri);
+                intentLemur.setPackage("com.lemurbrowser.exts");
+                try {
+                    startActivity(intentLemur);
+                } catch (Exception lemurErreur) {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                }
                 retourInstagram = true;
             } catch (Exception ignored) {
             }
@@ -169,7 +175,13 @@ public class MainActivity extends Activity {
         if ("http".equalsIgnoreCase(scheme)
                 || "https".equalsIgnoreCase(scheme)) {
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                Intent intentLemur = new Intent(Intent.ACTION_VIEW, uri);
+                intentLemur.setPackage("com.lemurbrowser.exts");
+                try {
+                    startActivity(intentLemur);
+                } catch (Exception lemurErreur) {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                }
             } catch (Exception ignored) {
             }
             return true;
