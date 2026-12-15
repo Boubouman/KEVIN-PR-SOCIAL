@@ -993,17 +993,36 @@ def next_order():
             enregistrer_api_cooldown(limits_error)
             return jsonify({"ok": False, **limits_error}), limits_status
 
-        if (
-            not isinstance(limits_data, dict)
-            or limits_data.get("error")
-            or limits_data.get("limited") is not False
-            or not isinstance(limits_data.get("accounts"), list)
-        ):
-            if isinstance(limits_data, dict):
-                enregistrer_api_cooldown(limits_data)
+        if not isinstance(limits_data, dict):
             return jsonify({
                 "ok": False,
-                "error": "invalid_or_limited_account_response"
+                "error": "invalid_account_limits_format"
+            }), 409
+
+        if limits_data.get("error"):
+            enregistrer_api_cooldown(limits_data)
+            return jsonify({
+                "ok": False,
+                "error": "account_limits_api_error"
+            }), 409
+
+        if limits_data.get("limited") is True:
+            return jsonify({
+                "ok": False,
+                "error": "account_limits_reported_limited",
+                "limited": True
+            }), 409
+
+        if limits_data.get("limited") is not False:
+            return jsonify({
+                "ok": False,
+                "error": "account_limits_status_unknown"
+            }), 409
+
+        if not isinstance(limits_data.get("accounts"), list):
+            return jsonify({
+                "ok": False,
+                "error": "account_limits_accounts_invalid"
             }), 409
 
         limit_account = next(
@@ -1015,7 +1034,13 @@ def next_order():
             None
         )
 
-        follow = limit_account.get("follow") if limit_account else None
+        if limit_account is None:
+            return jsonify({
+                "ok": False,
+                "error": "configured_account_missing_from_limits"
+            }), 409
+
+        follow = limit_account.get("follow")
 
         def valid_counter(counter):
             if not isinstance(counter, dict):
@@ -1559,3 +1584,79 @@ def start_server():
 if __name__ == "__main__":
     restore_worker_state()
     start_server()
+
+
+def diagnostic_account_limits(api_token, username="reinalove436"):
+    """Une seule lecture accounts/limits. Aucun état du worker modifié."""
+    if not isinstance(api_token, str) or not api_token.strip():
+        return json.dumps({"ok": False, "error": "token_unavailable"})
+
+    try:
+        response = requests.get(
+            f"{API_BASE}/accounts/limits",
+            params={
+                "api_token": api_token,
+                "usernames": username
+            },
+            timeout=20
+        )
+    except requests.RequestException:
+        return json.dumps({"ok": False, "error": "prsocial_connection_failed"})
+
+    try:
+        payload = response.json()
+    except ValueError:
+        return json.dumps({
+            "ok": False,
+            "http_status": response.status_code,
+            "error": "invalid_api_response"
+        })
+
+    if not isinstance(payload, dict):
+        return json.dumps({
+            "ok": False,
+            "http_status": response.status_code,
+            "error": "invalid_api_response"
+        })
+
+    result = {
+        "ok": response.status_code == 200 and not payload.get("error"),
+        "http_status": response.status_code
+    }
+
+    for key in ("error", "retry_after", "limited", "warmup", "rest_until"):
+        if key in payload:
+            result[key] = payload[key]
+
+    accounts = payload.get("accounts")
+    if isinstance(accounts, list):
+        result["accounts"] = []
+        for account in accounts:
+            if not isinstance(account, dict):
+                continue
+            found = str(account.get("username", "")).strip().lstrip("@").lower()
+            if found != username.strip().lstrip("@").lower():
+                continue
+
+            safe_account = {"username": account.get("username")}
+            follow = account.get("follow")
+            if isinstance(follow, dict):
+                safe_follow = {}
+                for key in ("wait", "limit"):
+                    if key in follow:
+                        safe_follow[key] = follow[key]
+                for key in ("hour", "day"):
+                    counter = follow.get(key)
+                    if isinstance(counter, dict):
+                        safe_follow[key] = {
+                            k: counter[k] for k in ("used", "cap") if k in counter
+                        }
+                    elif key in follow:
+                        safe_follow[key] = "invalid_format"
+                safe_account["follow"] = safe_follow
+            safe_account["follow_format_valid"] = isinstance(follow, dict)
+            result["accounts"].append(safe_account)
+    else:
+        result["accounts_format_valid"] = False
+
+    return json.dumps(result, ensure_ascii=False)

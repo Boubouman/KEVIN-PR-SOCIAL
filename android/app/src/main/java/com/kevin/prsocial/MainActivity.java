@@ -164,7 +164,11 @@ public class MainActivity extends Activity {
                 try {
                     startActivity(intentLemur);
                 } catch (Exception lemurErreur) {
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    Toast.makeText(
+                        MainActivity.this,
+                        "Lemur Browser est indisponible.",
+                        Toast.LENGTH_SHORT
+                    ).show();
                 }
                 retourInstagram = true;
             } catch (Exception ignored) {
@@ -180,7 +184,11 @@ public class MainActivity extends Activity {
                 try {
                     startActivity(intentLemur);
                 } catch (Exception lemurErreur) {
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    Toast.makeText(
+                        MainActivity.this,
+                        "Lemur Browser est indisponible.",
+                        Toast.LENGTH_SHORT
+                    ).show();
                 }
             } catch (Exception ignored) {
             }
@@ -288,6 +296,46 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+
+    @JavascriptInterface
+    public void diagnosticLimitesCompte() {
+        final String token = lireToken();
+        if (token == null || token.isEmpty()) {
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                .setTitle("Diagnostic PR.SOCIAL")
+                .setMessage("Clé API indisponible dans le stockage sécurisé.")
+                .setPositiveButton("OK", null)
+                .show());
+            return;
+        }
+
+        new Thread(() -> {
+            final String output;
+            try {
+                if (!Python.isStarted()) {
+                    Python.start(new AndroidPlatform(getApplicationContext()));
+                }
+                PyObject module = Python.getInstance().getModule("server");
+                PyObject result = module.callAttr(
+                    "diagnostic_account_limits", token, "reinalove436"
+                );
+                output = result.toString();
+            } catch (Exception e) {
+                runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle("Diagnostic PR.SOCIAL")
+                    .setMessage("Erreur locale pendant le diagnostic.")
+                    .setPositiveButton("OK", null)
+                    .show());
+                return;
+            }
+
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                .setTitle("Résultat — accounts/limits")
+                .setMessage(output)
+                .setPositiveButton("OK", null)
+                .show());
+        }).start();
+    }
 
     @JavascriptInterface
     public void changerCleApi() {
