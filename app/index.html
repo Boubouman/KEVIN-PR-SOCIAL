@@ -47,6 +47,10 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <h3>⚡ Contrôle du travail automatique</h3>
 <div class="stat">État du travail <span class="value" id="workStatus">Arrêté</span></div>
 <div id="workMessage" style="color:#a8b7cc;margin:12px 0">Le travail automatique est désactivé.</div>
+<div id="cooldownDiagnostic" style="color:#a8b7cc;background:#101b2b;border:1px solid #34465e;border-radius:10px;padding:12px;margin:12px 0;font-size:13px;line-height:1.7">
+  <strong style="color:#54b2ff">⏱ Diagnostic des cooldowns</strong>
+  <div>Lecture en attente...</div>
+</div>
 <button id="startWorkButton" onclick="activerTravail()" style="background:#168b55;margin-bottom:10px">▶ ACTIVER LE TRAVAIL</button>
 <button id="stopWorkButton" onclick="arreterTravail()" style="background:#a83248">■ ARRÊTER LE TRAVAIL</button>
 <button id="releaseOldOrderButton" onclick="libererAncienneTache()" style="background:#b7791f;display:none;margin-top:10px">↪ LIBÉRER L’ANCIENNE TÂCHE</button>
@@ -1006,10 +1010,59 @@ async function libererAncienneTache() {
     }
 }
 
+function afficherDiagnosticCooldowns(data) {
+    const zone = document.getElementById("cooldownDiagnostic");
+    if (!zone) return;
+
+    const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[char]);
+
+    const ligne = (label, cooldown) => {
+        if (!cooldown) return label + " : aucun cooldown actif";
+
+        const secondes = Math.max(0, Number(cooldown.remaining_seconds) || 0);
+        const expiration = Number(cooldown.expires_at);
+        const heure = Number.isFinite(expiration)
+            ? new Date(expiration * 1000).toLocaleTimeString()
+            : "inconnue";
+
+        return label + " : " + Math.floor(secondes / 60)
+            + " min " + (secondes % 60) + " s — expiration " + heure;
+    };
+
+    const services = data && data.services && typeof data.services === "object"
+        ? data.services : {};
+
+    const lignes = [
+        ligne("Global", data && data.global),
+        ligne("Compte Instagram", data && data.account)
+    ];
+
+    const ids = Object.keys(services);
+
+    if (ids.length) {
+        lignes.push("Services :");
+        ids.forEach(id => {
+            lignes.push(ligne("Service " + escapeHtml(id), services[id]));
+        });
+    } else {
+        lignes.push("Services : aucun cooldown actif");
+    }
+
+    zone.innerHTML = '<strong style="color:#54b2ff">⏱ Diagnostic des cooldowns</strong><div>'
+        + lignes.join("<br>") + '</div>';
+}
+
 async function restaurerEtatTravail() {
     try {
         const response = await fetch("/api/work/status");
         const result = await response.json();
+        afficherDiagnosticCooldowns(result.cooldowns || {});
 
         currentOrder = result.active_order || null;
         tacheCompteIncompatible = Boolean(

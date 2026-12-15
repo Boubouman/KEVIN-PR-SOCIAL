@@ -831,6 +831,35 @@ def work_status():
         order = dict(active_order) if active_order else None
         enabled = work_enabled
 
+        now = time.time()
+
+        def cooldown_snapshot(value):
+            try:
+                until = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+
+            if not (now < until < 1e30):
+                return None
+
+            return {
+                "remaining_seconds": int(until - now + 0.999),
+                "expires_at": until
+            }
+
+        cooldown_state = api_cooldowns if isinstance(api_cooldowns, dict) else {}
+        global_cooldown = cooldown_snapshot(cooldown_state.get("global", 0))
+        account_cooldown = cooldown_snapshot(cooldown_state.get("account", 0))
+
+        raw_services = cooldown_state.get("services", {})
+        service_cooldowns = {}
+
+        if isinstance(raw_services, dict):
+            for service_id, until in raw_services.items():
+                snapshot = cooldown_snapshot(until)
+                if snapshot is not None:
+                    service_cooldowns[str(service_id)] = snapshot
+
     matches = order_matches_configured_account(order) if order else True
 
     return jsonify({
@@ -840,7 +869,12 @@ def work_status():
         "verification_pending": bool(order and order.get("verification_pending")),
         "account_identity": ACCOUNT_IDENTITY,
         "active_order_account_matches": matches,
-        "active_order_requires_release": bool(order and not matches)
+        "active_order_requires_release": bool(order and not matches),
+        "cooldowns": {
+            "global": global_cooldown,
+            "account": account_cooldown,
+            "services": service_cooldowns
+        }
     })
 
 
