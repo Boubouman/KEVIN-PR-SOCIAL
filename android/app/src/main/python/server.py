@@ -692,8 +692,7 @@ def confirm_account():
         return jsonify({"ok": False, "error": "offline_test_mode"}), 503
     # Ne confirmer que le compte Instagram configuré.
     data, error, status = api_get("accounts/confirm", {
-        "usernames": ACCOUNT_IDENTITY,
-        "post": "1"
+        "usernames": ACCOUNT_IDENTITY
     })
 
     if error:
@@ -908,10 +907,121 @@ def next_order():
         order_request_in_progress = True
 
     try:
+        # 1. Vérifier que le compte Instagram est déjà confirmé.
+        confirm_data, confirm_error, confirm_status = api_get(
+            "accounts/confirm",
+            {"usernames": ACCOUNT_IDENTITY}
+        )
+
+        if confirm_error:
+            enregistrer_api_cooldown(confirm_error)
+            return jsonify({"ok": False, **confirm_error}), confirm_status
+
+        if not isinstance(confirm_data, dict) or confirm_data.get("error"):
+            if isinstance(confirm_data, dict):
+                enregistrer_api_cooldown(confirm_data)
+            return jsonify({
+                "ok": False,
+                "error": "invalid_confirmation_response"
+            }), 502
+
+        confirm_accounts = confirm_data.get("accounts")
+        if not isinstance(confirm_accounts, list):
+            return jsonify({
+                "ok": False,
+                "error": "invalid_confirmation_response"
+            }), 502
+
+        expected = ACCOUNT_IDENTITY.strip().lstrip("@").lower()
+        confirmed_account = next(
+            (
+                item for item in confirm_accounts
+                if isinstance(item, dict)
+                and str(item.get("username", "")).strip().lstrip("@").lower() == expected
+            ),
+            None
+        )
+
+        if not confirmed_account or confirmed_account.get("state") != "confirmed":
+            return jsonify({
+                "ok": False,
+                "error": "account_not_confirmed",
+                "confirmation": confirmed_account
+            }), 409
+
+        # 2. Vérifier les limites Follow avant toute réservation.
+        limits_data, limits_error, limits_status = api_get(
+            "accounts/limits",
+            {"usernames": ACCOUNT_IDENTITY}
+        )
+
+        if limits_error:
+            enregistrer_api_cooldown(limits_error)
+            return jsonify({"ok": False, **limits_error}), limits_status
+
+        if (
+            not isinstance(limits_data, dict)
+            or limits_data.get("error")
+            or limits_data.get("limited") is not False
+            or not isinstance(limits_data.get("accounts"), list)
+        ):
+            if isinstance(limits_data, dict):
+                enregistrer_api_cooldown(limits_data)
+            return jsonify({
+                "ok": False,
+                "error": "invalid_or_limited_account_response"
+            }), 409
+
+        limit_account = next(
+            (
+                item for item in limits_data["accounts"]
+                if isinstance(item, dict)
+                and str(item.get("username", "")).strip().lstrip("@").lower() == expected
+            ),
+            None
+        )
+
+        follow = limit_account.get("follow") if limit_account else None
+
+        def valid_counter(counter):
+            if not isinstance(counter, dict):
+                return False
+            used = counter.get("used")
+            cap = counter.get("cap")
+            if isinstance(used, bool) or isinstance(cap, bool):
+                return False
+            try:
+                used = float(used)
+                cap = float(cap)
+            except (TypeError, ValueError):
+                return False
+            return used >= 0 and cap > used
+
+        wait = follow.get("wait") if isinstance(follow, dict) else None
+        limit = follow.get("limit") if isinstance(follow, dict) else "invalid"
+
+        if (
+            not isinstance(follow, dict)
+            or isinstance(wait, bool)
+            or not isinstance(wait, (int, float))
+            or wait != 0
+            or limit not in (None, "")
+            or not valid_counter(follow.get("hour"))
+            or not valid_counter(follow.get("day"))
+        ):
+            return jsonify({
+                "ok": False,
+                "error": "instagram_follow_limit_not_clear",
+                "follow_limits": follow
+            }), 409
+
         data, error, status = api_get("services")
         if error:
+            enregistrer_api_cooldown(error)
             return jsonify({"ok": False, **error}), status
         if not isinstance(data, dict) or data.get("error"):
+            if isinstance(data, dict):
+                enregistrer_api_cooldown(data)
             return jsonify({
                 "ok": False,
                 "error": data.get("error", "invalid_services_response")
@@ -1173,12 +1283,23 @@ def check_order():
             "error": "active_order_account_mismatch"
         }), 409
 
+    if order.get("verification_pending"):
+        return jsonify({
+            "ok": True,
+            "completed": False,
+            "pending": True,
+            "error": "verification_already_pending",
+            "message": "PR.SOCIAL vérifie déjà cette tâche. Aucun nouvel appel ne sera envoyé.",
+            "order": order
+        }), 200
+
     result, error, status = api_get("check", {
         "order_id": order["order_id"],
         "account_identity": ACCOUNT_IDENTITY
     })
 
     if error:
+        enregistrer_api_cooldown(error)
         return jsonify({"ok": False, **error}), status
 
     if not isinstance(result, dict):
@@ -1261,6 +1382,7 @@ def check_order():
         })
 
     api_error = result.get("error", "check_not_confirmed")
+    enregistrer_api_cooldown(result)
 
     if api_error in (
         "order_not_taken",
@@ -1343,9 +1465,12 @@ def ignore_order():
     })
 
     if error:
+        enregistrer_api_cooldown(error)
         return jsonify({"ok": False, **error}), status
 
     if not isinstance(result, dict) or result.get("ok") is not True:
+        if isinstance(result, dict):
+            enregistrer_api_cooldown(result)
         return jsonify({
             "ok": False,
             "error": (

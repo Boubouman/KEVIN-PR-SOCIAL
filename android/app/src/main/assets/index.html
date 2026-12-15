@@ -957,7 +957,7 @@ async function verifierTacheInterne() {
 }
 
 async function verifierTache() {
-    if (!currentOrder || verificationEnCours) return;
+    if (!currentOrder || verificationEnCours || verificationEnAttente || tacheCompteIncompatible) return;
 
     verificationEnCours = true;
     try {
@@ -968,7 +968,7 @@ async function verifierTache() {
 }
 
 window.addEventListener("instagramReturned", () => {
-    if (currentOrder && !tacheCompteIncompatible) verifierTache();
+    if (currentOrder && !tacheCompteIncompatible && !verificationEnAttente) verifierTache();
 });
 
 async function libererAncienneTache() {
@@ -1019,8 +1019,10 @@ async function restaurerEtatTravail() {
             ? false
             : result.enabled === true;
         verificationEnAttente = Boolean(
-            result.verification_pending ||
-            (currentOrder && currentOrder.verification_pending)
+            currentOrder && (
+                result.verification_pending === true ||
+                currentOrder.verification_pending === true
+            )
         );
 
         afficherEtatTravail(
@@ -1031,8 +1033,8 @@ async function restaurerEtatTravail() {
                     : currentOrder
                         ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
                         : travailActif
-                            ? "Travail actif. Recherche d'une tâche..."
-                            : "Le travail automatique est désactivé."
+                        ? "Travail actif. Recherche d'une tâche..."
+                        : "Le travail automatique est désactivé."
         );
 
         if (travailActif && !currentOrder) {
