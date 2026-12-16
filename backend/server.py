@@ -19,7 +19,7 @@ API_BASE = os.getenv(
 API_TOKEN = os.getenv("PRSOCIAL_API_TOKEN", "")
 ACCOUNT_IDENTITY = os.getenv(
     "PRSOCIAL_ACCOUNT_IDENTITY",
-    "reinalove436"
+    "kara.bed"
 )
 
 work_enabled = False

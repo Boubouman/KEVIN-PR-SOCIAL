@@ -29,7 +29,7 @@ API_BASE = os.getenv(
 API_TOKEN = os.getenv("PRSOCIAL_API_TOKEN", "")
 ACCOUNT_IDENTITY = os.getenv(
     "PRSOCIAL_ACCOUNT_IDENTITY",
-    "reinalove436"
+    "kara.bed"
 )
 
 work_enabled = False
@@ -133,7 +133,7 @@ def save_confirmed_reward(order, reward):
             return False
 
 
-def configure_android(data_dir, api_token, account_identity="reinalove436",
+def configure_android(data_dir, api_token, account_identity="kara.bed",
                      api_base="https://api.pr.social/api/v1", html_path=None,
                      local_auth_token=None):
     """Configuration transmise par l'application Android au démarrage."""
@@ -143,7 +143,7 @@ def configure_android(data_dir, api_token, account_identity="reinalove436",
     STATE_FILE = private_dir / ".worker_state.json"
     REWARDS_FILE = private_dir / ".confirmed_rewards.json"
     API_TOKEN = api_token or ""
-    ACCOUNT_IDENTITY = account_identity or "reinalove436"
+    ACCOUNT_IDENTITY = account_identity or "kara.bed"
     API_BASE = (api_base or "https://api.pr.social/api/v1").rstrip("/")
     HTML_FILE = Path(html_path) if html_path else None
     LOCAL_AUTH_TOKEN = local_auth_token or ""

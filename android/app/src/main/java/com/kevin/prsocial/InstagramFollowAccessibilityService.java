@@ -4,8 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.util.Log;
-
-
+import android.content.SharedPreferences;
 import java.net.URI;
 import java.util.Locale;
 
@@ -24,6 +23,9 @@ public class InstagramFollowAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         Log.i("KPS_ACCESS_DIAG", "SERVICE_CONNECTED");
+        getSharedPreferences("kps_access_diag", MODE_PRIVATE).edit()
+                .putBoolean("service_connected", true)
+                .putLong("service_time", System.currentTimeMillis()).apply();
     }
 
     private long lastEventTime = 0;
@@ -41,10 +43,17 @@ public class InstagramFollowAccessibilityService extends AccessibilityService {
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - lastEventTime < 250) return;
         lastEventTime = now;
+        SharedPreferences prefs = getSharedPreferences("kps_access_diag", MODE_PRIVATE);
+        prefs.edit().putLong("firefox_time", System.currentTimeMillis())
+                .putString("firefox_package", FIREFOX).apply();
 
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             Log.w("KPS_ACCESS_DIAG", "ROOT_WINDOW_NULL");
+            prefs.edit().putString("profile", "")
+                    .putInt("button_state", UNKNOWN)
+                    .putInt("follow_count", 0).putInt("following_count", 0)
+                    .putLong("scan_time", 0).apply();
             return;
         }
 
@@ -64,6 +73,11 @@ public class InstagramFollowAccessibilityService extends AccessibilityService {
         }
 
         String username = instagramUsername(currentUrl);
+        prefs.edit().putString("profile", username == null ? "" : username)
+                .putInt("button_state", buttonState)
+                .putInt("follow_count", followCount)
+                .putInt("following_count", followingCount)
+                .putLong("scan_time", System.currentTimeMillis()).apply();
         Log.i("KPS_ACCESS_DIAG", "profile="
                 + (username == null ? "unknown" : username)
                 + " follow_buttons=" + followCount
@@ -216,6 +230,9 @@ public class InstagramFollowAccessibilityService extends AccessibilityService {
     @Override
     public void onDestroy() {
         Log.w("KPS_ACCESS_DIAG", "SERVICE_DESTROYED");
+        getSharedPreferences("kps_access_diag", MODE_PRIVATE).edit()
+                .putBoolean("service_connected", false)
+                .putLong("service_time", System.currentTimeMillis()).apply();
         super.onDestroy();
     }
 }

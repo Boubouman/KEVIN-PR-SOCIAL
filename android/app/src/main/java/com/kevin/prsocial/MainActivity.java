@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
                                 "configure_android",
                                 getFilesDir().getAbsolutePath(),
                                 token,
-                                "reinalove436",
+                                "kara.bed",
                                 "https://api.pr.social/api/v1",
                                 html.getAbsolutePath(),
                                 localToken
@@ -494,6 +494,16 @@ public class MainActivity extends Activity {
     private TextView flottantDiagnosticRegistre;
     private TextView flottantDiagnosticTotal;
     private TextView flottantDiagnosticEtat;
+    private TextView flottantAccessService, flottantAccessFirefox;
+    private TextView flottantAccessProfil, flottantAccessBouton;
+    private final android.os.Handler accessDiagHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable accessDiagRunnable = new Runnable() {
+        @Override public void run() {
+            actualiserDiagnosticAccessibiliteFlottant();
+            if (panneauFlottant != null) accessDiagHandler.postDelayed(this, 1000);
+        }
+    };
     private GraphiqueFlottant graphiqueFlottant;
     private int nombreLikes = 0, nombreFollows = 0;
     private double gainsFlottants = 0;
@@ -548,6 +558,38 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    private void actualiserDiagnosticAccessibiliteFlottant() {
+        if (panneauFlottant == null) return;
+        SharedPreferences p = getSharedPreferences("kps_access_diag", MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        boolean connected = p.getBoolean("service_connected", false)
+                && now - p.getLong("service_time", 0) < 30000;
+        boolean firefox = now - p.getLong("firefox_time", 0) < 10000;
+        String profile = p.getString("profile", "");
+        long scanTime = p.getLong("scan_time", 0);
+        int state = p.getInt("button_state", 0);
+        int follows = p.getInt("follow_count", 0);
+        int following = p.getInt("following_count", 0);
+        boolean recent = scanTime > 0 && now - scanTime < 10000;
+
+        if (flottantAccessService != null)
+            flottantAccessService.setText("ACCESSIBILITÉ : " + (connected ? "Connecté" : "Non confirmé"));
+        if (flottantAccessFirefox != null)
+            flottantAccessFirefox.setText("FIREFOX : " + (firefox ? "Événement récent" : "En attente"));
+        if (flottantAccessProfil != null)
+            flottantAccessProfil.setText("PROFIL : " +
+                    (firefox && recent && !profile.isEmpty() ? "@" + profile : "Inconnu"));
+        if (flottantAccessBouton != null) {
+            String label = "Inconnu";
+            if (firefox && recent) {
+                if (follows + following > 1) label = "Ambigu (" + (follows + following) + " boutons)";
+                else if (follows + following == 1 && state == 1) label = "Suivre (page)";
+                else if (follows + following == 1 && state == 2) label = "Abonné(e) (page)";
+            }
+            flottantAccessBouton.setText("BOUTON PAGE : " + label + " — lecture seule");
+        }
+    }
 
     private void actualiserDiagnosticFlottant() {
         Thread diagnosticThread = new Thread(() -> {
@@ -887,6 +929,10 @@ public class MainActivity extends Activity {
         flottantDiagnosticRegistre = new TextView(this);
         flottantDiagnosticTotal = new TextView(this);
         flottantDiagnosticEtat = new TextView(this);
+        flottantAccessService = new TextView(this);
+        flottantAccessFirefox = new TextView(this);
+        flottantAccessProfil = new TextView(this);
+        flottantAccessBouton = new TextView(this);
 
         flottantDiagnosticRegistre.setText("REGISTRE : Vérification...");
         flottantDiagnosticTotal.setText("RÉCOMPENSES : —");
@@ -895,7 +941,8 @@ public class MainActivity extends Activity {
         TextView[] lignes = {
             flottantLikes, flottantFollows, flottantTerminees, flottantGains,
             flottantDiagnosticRegistre, flottantDiagnosticTotal,
-            flottantDiagnosticEtat
+            flottantDiagnosticEtat, flottantAccessService, flottantAccessFirefox,
+            flottantAccessProfil, flottantAccessBouton
         };
         for (TextView ligne : lignes) {
             ligne.setTextColor(Color.rgb(220, 228, 242));
@@ -1025,6 +1072,8 @@ public class MainActivity extends Activity {
         panneauFlottant = panneau;
         try {
             fenetreFlottante.addView(panneauFlottant, params);
+            accessDiagHandler.removeCallbacks(accessDiagRunnable);
+            accessDiagHandler.post(accessDiagRunnable);
             mettreAJourStatsFlottantes(nombreLikes, nombreFollows,
                     gainsFlottants, tacheEnCours, tacheEnAttente);
             actualiserDiagnosticFlottant();
@@ -1036,6 +1085,7 @@ public class MainActivity extends Activity {
     }
 
     private void fermerPanneauFlottant() {
+        accessDiagHandler.removeCallbacks(accessDiagRunnable);
         if (fenetreFlottante != null && panneauFlottant != null) {
             try {
                 fenetreFlottante.removeView(panneauFlottant);
@@ -1050,6 +1100,10 @@ public class MainActivity extends Activity {
             flottantDiagnosticRegistre = null;
             flottantDiagnosticTotal = null;
             flottantDiagnosticEtat = null;
+            flottantAccessService = null;
+            flottantAccessFirefox = null;
+            flottantAccessProfil = null;
+            flottantAccessBouton = null;
             graphiqueFlottant = null;
         }
     }
