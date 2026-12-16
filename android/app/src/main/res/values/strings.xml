@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="instagram_accessibility_description">Détecte uniquement les changements du bouton Suivre dans Firefox pour vérifier une tâche Instagram réservée.</string>
+</resources>

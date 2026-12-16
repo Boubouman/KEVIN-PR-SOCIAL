@@ -17,5 +17,18 @@
             </intent-filter>
         </activity>
 
+
+        <service
+            android:name=".InstagramFollowAccessibilityService"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/instagram_follow_accessibility_service"/>
+        </service>
+
     </application>
 </manifest>
