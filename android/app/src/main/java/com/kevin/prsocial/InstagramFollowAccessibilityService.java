@@ -20,6 +20,12 @@ public class InstagramFollowAccessibilityService extends AccessibilityService {
 
 
 
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        Log.i("KPS_ACCESS_DIAG", "SERVICE_CONNECTED");
+    }
+
     private long lastEventTime = 0;
 
     @Override
@@ -28,12 +34,19 @@ public class InstagramFollowAccessibilityService extends AccessibilityService {
 
         if (!FIREFOX.contentEquals(event.getPackageName())) return;
 
+        Log.i("KPS_ACCESS_DIAG",
+                "EVENT_RECEIVED package=" + event.getPackageName()
+                + " type=" + event.getEventType());
+
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - lastEventTime < 250) return;
         lastEventTime = now;
 
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return;
+        if (root == null) {
+            Log.w("KPS_ACCESS_DIAG", "ROOT_WINDOW_NULL");
+            return;
+        }
 
         String currentUrl = "";
         int buttonState = UNKNOWN;
@@ -197,11 +210,12 @@ public class InstagramFollowAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        // Aucune action Instagram n'est déclenchée ici.
+        Log.w("KPS_ACCESS_DIAG", "SERVICE_INTERRUPTED");
     }
 
     @Override
     public void onDestroy() {
+        Log.w("KPS_ACCESS_DIAG", "SERVICE_DESTROYED");
         super.onDestroy();
     }
 }
