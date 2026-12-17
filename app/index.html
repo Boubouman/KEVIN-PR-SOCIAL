@@ -1293,6 +1293,7 @@ async function libererTacheApresEchecQuetta(order, raison) {
 
     annulerAttenteQuetta();
     clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
     afficherEtatTravail(
         raison + " La tâche est conservée. Tu peux la libérer manuellement."
     );
@@ -1326,39 +1327,100 @@ function extraireProfilInstagram(url) {
 }
 
 
-function annulerCompteARebours() {
-    if (compteAReboursTimer !== null) {
-        clearTimeout(compteAReboursTimer);
-    }
-    compteAReboursTimer = null;
-    compteAReboursAffiche = "";
-    actualiserPanneauFlottant();
-}
 
-function demarrerCompteARebours(secondes, libelle, callback) {
-    annulerCompteARebours();
+let compteAReboursActifs = {};
+let compteAReboursInterval = null;
 
-    const total = Math.max(0, Math.floor(Number(secondes) || 0));
-    const fin = Date.now() + total * 1000;
+function actualiserAffichageCompteARebours() {
+    const maintenant = Date.now();
+    const lignes = [];
+    const callbacks = [];
 
-    function tick() {
-        const reste = Math.max(0, Math.ceil((fin - Date.now()) / 1000));
-        compteAReboursAffiche = libelle + " : " + reste + " s";
-        afficherEtatTravail(compteAReboursAffiche);
+    Object.keys(compteAReboursActifs).forEach(id => {
+        const compteur = compteAReboursActifs[id];
+        const reste = Math.max(0, Math.ceil((compteur.fin - maintenant) / 1000));
 
         if (reste <= 0) {
-            compteAReboursTimer = null;
-            compteAReboursAffiche = "";
-            actualiserPanneauFlottant();
-            callback();
-            return;
+            delete compteAReboursActifs[id];
+            if (typeof compteur.callback === "function") callbacks.push(compteur.callback);
+        } else {
+            lignes.push(compteur.libelle + " : " + reste + " s");
         }
+    });
 
-        compteAReboursTimer = setTimeout(tick, 250);
+    compteAReboursAffiche = lignes.join("\n");
+
+    if (compteAReboursAffiche) {
+        afficherEtatTravail(compteAReboursAffiche);
+    } else {
+        actualiserPanneauFlottant();
     }
 
-    tick();
+    callbacks.forEach(callback => {
+        try { callback(); } catch (e) {
+            console.error("Erreur compteur :", e);
+        }
+    });
+
+    if (Object.keys(compteAReboursActifs).length === 0 && compteAReboursInterval !== null) {
+        clearInterval(compteAReboursInterval);
+        compteAReboursInterval = null;
+    }
 }
+
+function annulerCompteARebours(id = null) {
+    if (id === null) {
+        compteAReboursActifs = {};
+    } else {
+        delete compteAReboursActifs[id];
+    }
+
+    if (Object.keys(compteAReboursActifs).length === 0 && compteAReboursInterval !== null) {
+        clearInterval(compteAReboursInterval);
+        compteAReboursInterval = null;
+    }
+
+    actualiserAffichageCompteARebours();
+}
+
+function demarrerCompteARebours(secondes, libelle, callback, id = libelle) {
+    const total = Math.max(0, Math.floor(Number(secondes) || 0));
+
+    annulerCompteARebours(id);
+
+    compteAReboursActifs[id] = {
+        fin: Date.now() + total * 1000,
+        libelle: libelle,
+        callback: callback
+    };
+
+    if (compteAReboursInterval === null) {
+        compteAReboursInterval = setInterval(actualiserAffichageCompteARebours, 250);
+    }
+
+    actualiserAffichageCompteARebours();
+}
+
+function programmerVerification(secondes) {
+    const total = Math.max(1, Math.floor(Number(secondes) || 60));
+
+    clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
+
+    demarrerCompteARebours(
+        total,
+        "Prochaine vérification PR.SOCIAL dans",
+        null,
+        "verification"
+    );
+
+    verificationTimer = setTimeout(() => {
+        verificationTimer = null;
+        annulerCompteARebours("verification");
+        verifierTache();
+    }, total * 1000);
+}
+
 
 async function libererErreurEtContinuer(raison) {
     if (!currentOrder) return;
@@ -1381,6 +1443,7 @@ async function libererErreurEtContinuer(raison) {
         currentOrder = null;
         verificationEnAttente = false;
         clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
 
         afficherEtatTravail(
             "Tâche libérée après erreur. Passage à la suivante..."
@@ -1418,8 +1481,9 @@ async function prendreProchaineTache() {
         const openedOrder = currentOrder;
 
         clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
         annulerAttenteQuetta();
-        annulerCompteARebours();
+        annulerCompteARebours("reservation");
 
         if (!window.Android || typeof Android.ouvrirInstagram !== "function") {
             throw new Error("Ouverture Quetta indisponible.");
@@ -1442,7 +1506,8 @@ async function prendreProchaineTache() {
                 ) {
                     verifierTache();
                 }
-            }
+            },
+            "verification"
         );
     } catch (error) {
         if (currentOrder) {
@@ -1454,7 +1519,14 @@ async function prendreProchaineTache() {
                 "Réservation impossible : " + error.message
             );
             if (travailActif) {
-                setTimeout(prendreProchaineTache, 3000);
+                demarrerCompteARebours(
+                    3,
+                    "Nouvelle réservation dans",
+                    () => {
+                        if (travailActif && !currentOrder) prendreProchaineTache();
+                    },
+                    "reservation"
+                );
             }
         }
     }
@@ -1479,6 +1551,7 @@ async function verifierTacheInterne() {
                 String(currentOrder.action || "").toLowerCase() === "like"
             ) {
                 clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
                 afficherEtatTravail(
                     "PR.SOCIAL vérifie encore le Like. " +
                     "La tâche reste réservée. Utilise la vérification manuelle."
@@ -1489,7 +1562,8 @@ async function verifierTacheInterne() {
                     retryAfter + " secondes..."
                 );
                 clearTimeout(verificationTimer);
-                verificationTimer = setTimeout(verifierTache, retryAfter * 1000);
+    annulerCompteARebours("verification");
+                programmerVerification(retryAfter);
             }
             return;
         }
@@ -1504,7 +1578,8 @@ async function verifierTacheInterne() {
             currentOrder = null;
             verificationEnAttente = false;
             clearTimeout(verificationTimer);
-            annulerCompteARebours();
+            annulerCompteARebours("verification");
+            annulerCompteARebours("reservation");
 
             if (action === "like" || action === "follow") {
                 await synchroniserRecompenses();
@@ -1523,7 +1598,8 @@ async function verifierTacheInterne() {
                         if (travailActif && !currentOrder && !reservationRecovery) {
                             prendreProchaineTache();
                         }
-                    }
+                    },
+                    "reservation"
                 );
             }
             return;
@@ -1546,6 +1622,7 @@ async function verifierTacheInterne() {
             currentOrder = null;
             verificationEnAttente = false;
             clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
             afficherEtatTravail("PR.SOCIAL ne signale aucune tâche active.");
             if (travailActif) {
                 setTimeout(prendreProchaineTache, 0);
@@ -1560,7 +1637,8 @@ async function verifierTacheInterne() {
             currentOrder = null;
             verificationEnAttente = false;
             clearTimeout(verificationTimer);
-            annulerCompteARebours();
+            annulerCompteARebours("verification");
+            annulerCompteARebours("reservation");
 
             afficherEtatTravail(
                 "PR.SOCIAL confirme que la tâche n'est plus attribuée. " +
@@ -1577,9 +1655,14 @@ async function verifierTacheInterne() {
             return;
         }
 
-        await libererErreurEtContinuer(
-            result.error || "Tâche non confirmée"
+        clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
+        programmerVerification(60);
+        afficherEtatTravail(
+            "Vérification incertaine : la tâche reste réservée. " +
+            "Nouvel essai dans 60 secondes. Aucune récompense ajoutée."
         );
+        return;
 
     } catch (error) {
         if (
@@ -1591,8 +1674,12 @@ async function verifierTacheInterne() {
                 ". La tâche reste réservée."
             );
         } else {
-            await libererErreurEtContinuer(
-                "Erreur de vérification : " + error.message
+            clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
+            programmerVerification(60);
+            afficherEtatTravail(
+                "Erreur temporaire de vérification : " + error.message +
+                ". La tâche reste réservée. Nouvel essai dans 60 secondes."
             );
         }
     }
@@ -1608,6 +1695,7 @@ async function verifierLikeManuellement() {
     if (verificationEnCours || commandeEnCours) return;
 
     clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
     verificationTimer = null;
     await verifierTache();
 }
@@ -1632,6 +1720,7 @@ async function libererAncienneTache() {
     annulerCompteARebours();
     annulerAttenteQuetta();
     clearTimeout(verificationTimer);
+    annulerCompteARebours("verification");
     afficherEtatTravail("Libération manuelle de la tâche auprès de PR.SOCIAL...");
 
     try {

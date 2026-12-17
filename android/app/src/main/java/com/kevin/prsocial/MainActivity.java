@@ -619,6 +619,9 @@ public class MainActivity extends Activity {
     private TextView flottantNonConfirmees, flottantGains;
     private TextView flottantDelai;
     private TextView flottantMiniStats;
+    private LinearLayout detailsFlottants;
+    private Button basculeDetailsFlottants;
+    private boolean delaiActifPrecedent = false;
     private TextView flottantErreursTitre;
     private LinearLayout flottantErreursConteneur;
     private final java.util.LinkedHashMap<String, String> erreursActives =
@@ -735,12 +738,33 @@ public class MainActivity extends Activity {
                 flottantStatut.setText(
                         etatPanneau == null ? "" : etatPanneau);
 
+            boolean delaiActif = delai != null && !delai.trim().isEmpty();
             if (flottantDelai != null) {
-                flottantDelai.setText(delai == null ? "" : delai);
+                flottantDelai.setText(delaiActif ? delai : "");
                 flottantDelai.setVisibility(
-                        delai == null || delai.trim().isEmpty()
-                                ? View.GONE : View.VISIBLE);
+                        delaiActif ? View.VISIBLE : View.GONE);
             }
+
+            if (delaiActif && !delaiActifPrecedent) {
+                if (detailsFlottants != null) {
+                    detailsFlottants.setVisibility(View.VISIBLE);
+                }
+                if (basculeDetailsFlottants != null) {
+                    basculeDetailsFlottants.setText("−");
+                }
+                if (panneauFlottant != null && fenetreFlottante != null) {
+                    ViewGroup.LayoutParams lp = panneauFlottant.getLayoutParams();
+                    if (lp instanceof WindowManager.LayoutParams
+                            && lp.height < dp(220)) {
+                        WindowManager.LayoutParams wp =
+                                (WindowManager.LayoutParams) lp;
+                        wp.height = dp(220);
+                        fenetreFlottante.updateViewLayout(panneauFlottant, wp);
+                        memoriserTaillePanneau(wp);
+                    }
+                }
+            }
+            delaiActifPrecedent = delaiActif;
         });
     }
 
@@ -1056,7 +1080,8 @@ public class MainActivity extends Activity {
         entete.addView(titre, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        Button bascule = new Button(this);
+        basculeDetailsFlottants = new Button(this);
+        Button bascule = basculeDetailsFlottants;
         bascule.setText("＋");
         bascule.setContentDescription("Afficher ou masquer les détails");
         bascule.setTextSize(17);
@@ -1081,7 +1106,7 @@ public class MainActivity extends Activity {
         flottantMiniStats.setPadding(dp(5), dp(5), dp(5), dp(5));
         panneau.addView(flottantMiniStats);
 
-        LinearLayout detailsFlottants = new LinearLayout(this);
+        detailsFlottants = new LinearLayout(this);
         detailsFlottants.setOrientation(LinearLayout.VERTICAL);
         detailsFlottants.setVisibility(View.GONE);
 
@@ -1138,7 +1163,9 @@ public class MainActivity extends Activity {
 
         flottantDelai.setTextColor(Color.rgb(175, 200, 225));
         flottantDelai.setTextSize(11);
-        flottantDelai.setSingleLine(true);
+        flottantDelai.setSingleLine(false);
+        flottantDelai.setGravity(Gravity.TOP | Gravity.START);
+        flottantDelai.setHorizontallyScrolling(false);
         flottantDelai.setPadding(dp(5), dp(4), dp(5), dp(4));
         flottantDelai.setVisibility(View.GONE);
 
@@ -1193,7 +1220,19 @@ public class MainActivity extends Activity {
             });
         }
         detailsFlottants.addView(tailles);
-        panneau.addView(detailsFlottants);
+
+        android.widget.ScrollView defilementDetails =
+                new android.widget.ScrollView(this);
+        defilementDetails.setFillViewport(false);
+        defilementDetails.setVerticalScrollBarEnabled(true);
+        defilementDetails.addView(detailsFlottants,
+                new android.widget.ScrollView.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        panneau.addView(defilementDetails,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout commandes = new LinearLayout(this);
         commandes.setOrientation(LinearLayout.HORIZONTAL);
@@ -1333,6 +1372,9 @@ public class MainActivity extends Activity {
             flottantConfirmees = null;
             flottantNonConfirmees = null;
             flottantDelai = null;
+            detailsFlottants = null;
+            basculeDetailsFlottants = null;
+            delaiActifPrecedent = false;
             flottantMiniStats = null;
             flottantErreursTitre = null;
             flottantErreursConteneur = null;
