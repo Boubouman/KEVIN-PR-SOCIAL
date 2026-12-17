@@ -837,7 +837,8 @@ def next_order():
                 return jsonify({
                     "ok": False,
                     "error": "reserved_order_account_mismatch",
-                    "message": "Le compte retourné ne correspond pas au compte sélectionné."
+                    "message": "Le compte retourné ne correspond pas au compte sélectionné.",
+                    "reconciliation_required": True
                 }), 409
 
         try:

@@ -511,10 +511,12 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             if (serverReady) {
+                                resoudreErreurActive("application");
+                                resoudreErreurActive("serveur");
                                 chargerInterfaceProtegee();
                             } else {
                                 backendLance = false;
-                                afficherErreur("Le serveur n'a pas démarré ou son authentification a échoué.");
+                                afficherErreur("serveur", "Le serveur n'a pas démarré ou son authentification a échoué.");
                             }
                         }
                     });
@@ -528,14 +530,58 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void afficherErreur(final String message) {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                Toast.makeText(MainActivity.this, message,
-                        Toast.LENGTH_LONG).show();
-            }
+    private void actualiserVueErreursActives() {
+        if (flottantErreursTitre == null
+                || flottantErreursConteneur == null) return;
+
+        flottantErreursConteneur.removeAllViews();
+
+        if (erreursActives.isEmpty()) {
+            flottantErreursTitre.setVisibility(View.GONE);
+            flottantErreursConteneur.setVisibility(View.GONE);
+            return;
+        }
+
+        flottantErreursTitre.setText(
+                "⚠ ERREURS ACTIVES (" + erreursActives.size() + ")");
+        flottantErreursTitre.setVisibility(View.VISIBLE);
+        flottantErreursConteneur.setVisibility(View.VISIBLE);
+
+        for (java.util.Map.Entry<String, String> erreur
+                : erreursActives.entrySet()) {
+            TextView ligne = new TextView(this);
+            ligne.setText("• " + erreur.getValue());
+            ligne.setTextColor(Color.rgb(255, 115, 115));
+            ligne.setTextSize(11);
+            ligne.setPadding(dp(4), dp(3), dp(4), dp(3));
+            flottantErreursConteneur.addView(ligne);
+        }
+    }
+
+    private void signalerErreurActive(
+            final String categorie, final String message) {
+        runOnUiThread(() -> {
+            erreursActives.put(categorie, message);
+            actualiserVueErreursActives();
         });
+    }
+
+    private void resoudreErreurActive(final String categorie) {
+        runOnUiThread(() -> {
+            erreursActives.remove(categorie);
+            actualiserVueErreursActives();
+        });
+    }
+
+    private void afficherErreur(final String message) {
+        afficherErreur("application", message);
+    }
+
+    private void afficherErreur(
+            final String categorie, final String message) {
+        signalerErreurActive(categorie, message);
+        runOnUiThread(() -> Toast.makeText(
+                MainActivity.this, message, Toast.LENGTH_LONG).show());
     }
 
     @Override
@@ -568,28 +614,67 @@ public class MainActivity extends Activity {
 
     private WindowManager fenetreFlottante;
     private View panneauFlottant;
-    private TextView flottantStatut, flottantLikes, flottantFollows;
-    private TextView flottantTerminees, flottantGains;
+    private TextView flottantStatut;
+    private TextView flottantFaites, flottantConfirmees;
+    private TextView flottantNonConfirmees, flottantGains;
+    private TextView flottantDelai;
+    private TextView flottantMiniStats;
+    private TextView flottantErreursTitre;
+    private LinearLayout flottantErreursConteneur;
+    private final java.util.LinkedHashMap<String, String> erreursActives =
+            new java.util.LinkedHashMap<>();
     private TextView flottantDiagnosticRegistre;
     private TextView flottantDiagnosticTotal;
     private TextView flottantDiagnosticEtat;
-    private TextView flottantAccessService, flottantAccessQuetta;
+    private TextView flottantAccessService;
     private TextView flottantAccessProfil, flottantAccessBouton;
-    private final android.os.Handler accessDiagHandler =
-            new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable accessDiagRunnable = new Runnable() {
-        @Override public void run() {
-            actualiserDiagnosticAccessibiliteFlottant();
-            if (panneauFlottant != null) accessDiagHandler.postDelayed(this, 1000);
-        }
-    };
     private GraphiqueFlottant graphiqueFlottant;
-    private int nombreLikes = 0, nombreFollows = 0;
     private double gainsFlottants = 0;
     private boolean tacheEnCours = false, tacheEnAttente = false;
 
     private int dp(float valeur) {
         return (int) (valeur * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void memoriserTaillePanneau(WindowManager.LayoutParams params) {
+        float densite = getResources().getDisplayMetrics().density;
+        getSharedPreferences("lmfk_panel", MODE_PRIVATE).edit()
+                .putInt("width_dp", Math.round(params.width / densite))
+                .putInt("height_dp", Math.round(params.height / densite))
+                .apply();
+    }
+
+    @android.webkit.JavascriptInterface
+    public void demarrerTravailDepuisPanneau() {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if(typeof activerTravail==='function'){activerTravail();}",
+                        null);
+            }
+        });
+    }
+
+    @android.webkit.JavascriptInterface
+    public void arreterTravailDepuisPanneau() {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if(typeof arreterTravail==='function'){arreterTravail();}",
+                        null);
+            }
+        });
+    }
+
+    @android.webkit.JavascriptInterface
+    public void libererTacheDepuisPanneau() {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if(typeof libererAncienneTache==='function'){libererAncienneTache();}",
+                        null);
+            }
+        });
     }
 
     @android.webkit.JavascriptInterface
@@ -611,65 +696,52 @@ public class MainActivity extends Activity {
         });
     }
 
+
     @android.webkit.JavascriptInterface
     public void mettreAJourStatsFlottantes(
-            int likes, int follows, double earned,
-            boolean enCours, boolean enAttente, String etatPanneau) {
+            int faites, int confirmees, int nonConfirmees,
+            double earned, boolean enCours, boolean enAttente,
+            String etatPanneau, String delai) {
         runOnUiThread(() -> {
-            nombreLikes = Math.max(0, likes);
-            nombreFollows = Math.max(0, follows);
             gainsFlottants = Math.max(0, earned);
             tacheEnCours = enCours;
             tacheEnAttente = enAttente;
 
-            int terminees = nombreLikes + nombreFollows;
+            if (flottantMiniStats != null)
+                flottantMiniStats.setText(
+                        "✓ " + Math.max(0, confirmees)
+                        + "   ⌛ " + Math.max(0, nonConfirmees)
+                        + "   $" + String.format(
+                                java.util.Locale.US, "%.4f", gainsFlottants));
 
-            if (flottantFollows != null) flottantFollows.setText("👤 " + nombreFollows);
-            if (flottantTerminees != null) flottantTerminees.setText("✓ " + terminees);
-            if (flottantGains != null) flottantGains.setText(String.format(
-                    java.util.Locale.US, "💰 $%.5f", gainsFlottants));
+            if (flottantFaites != null)
+                flottantFaites.setText(
+                        "✓ Tâches faites : " + Math.max(0, faites));
 
-            if (flottantStatut != null) {
+            if (flottantConfirmees != null)
+                flottantConfirmees.setText(
+                        "Confirmées : " + Math.max(0, confirmees));
+
+            if (flottantNonConfirmees != null)
+                flottantNonConfirmees.setText(
+                        "Non confirmées : " + Math.max(0, nonConfirmees));
+
+            if (flottantGains != null)
+                flottantGains.setText(String.format(
+                        java.util.Locale.US,
+                        "Gains : $%.5f", gainsFlottants));
+
+            if (flottantStatut != null)
                 flottantStatut.setText(
-                        etatPanneau == null || etatPanneau.trim().isEmpty()
-                                ? "⏸ PAUSE LOCALE"
-                                : etatPanneau
-                );
+                        etatPanneau == null ? "" : etatPanneau);
+
+            if (flottantDelai != null) {
+                flottantDelai.setText(delai == null ? "" : delai);
+                flottantDelai.setVisibility(
+                        delai == null || delai.trim().isEmpty()
+                                ? View.GONE : View.VISIBLE);
             }
         });
-    }
-
-
-    private void actualiserDiagnosticAccessibiliteFlottant() {
-        if (panneauFlottant == null) return;
-        SharedPreferences p = getSharedPreferences("kps_access_diag", MODE_PRIVATE);
-        long now = System.currentTimeMillis();
-        boolean connected = p.getBoolean("service_connected", false)
-                && now - p.getLong("service_time", 0) < 30000;
-        boolean quetta = now - p.getLong("quetta_time", 0) < 10000;
-        String profile = p.getString("profile", "");
-        long scanTime = p.getLong("scan_time", 0);
-        int state = p.getInt("button_state", 0);
-        int follows = p.getInt("follow_count", 0);
-        int following = p.getInt("following_count", 0);
-        boolean recent = scanTime > 0 && now - scanTime < 10000;
-
-        if (flottantAccessService != null)
-            flottantAccessService.setText("ACCESSIBILITÉ : " + (connected ? "Connecté" : "Non confirmé"));
-        if (flottantAccessQuetta != null)
-            flottantAccessQuetta.setText("QUETTA : " + (quetta ? "Événement récent" : "En attente"));
-        if (flottantAccessProfil != null)
-            flottantAccessProfil.setText("PROFIL : " +
-                    (quetta && recent && !profile.isEmpty() ? "@" + profile : "Inconnu"));
-        if (flottantAccessBouton != null) {
-            String label = "Inconnu";
-            if (quetta && recent) {
-                if (follows + following > 1) label = "Ambigu (" + (follows + following) + " boutons)";
-                else if (follows + following == 1 && state == 1) label = "Suivre (page)";
-                else if (follows + following == 1 && state == 2) label = "Abonné(e) (page)";
-            }
-            flottantAccessBouton.setText("BOUTON PAGE : " + label + " — lecture seule");
-        }
     }
 
     private void actualiserDiagnosticFlottant() {
@@ -713,6 +785,7 @@ public class MainActivity extends Activity {
                 double earned = data.optDouble("earned", 0);
 
                 runOnUiThread(() -> {
+                    resoudreErreurActive("diagnostics");
                     if (flottantDiagnosticRegistre != null) {
                         flottantDiagnosticRegistre.setText(
                                 "📁 " + registre);
@@ -729,6 +802,7 @@ public class MainActivity extends Activity {
                     }
                 });
             } catch (Exception e) {
+                signalerErreurActive("diagnostics", "Lecture du diagnostic impossible : " + e.getMessage());
                 runOnUiThread(() -> {
                     if (flottantDiagnosticRegistre != null) {
                         flottantDiagnosticRegistre.setText(
@@ -814,12 +888,14 @@ public class MainActivity extends Activity {
                         new java.util.ArrayList<>(jours.values());
 
                 runOnUiThread(() -> {
+                    resoudreErreurActive("recompenses");
                     if (graphiqueFlottant != null) {
                         graphiqueFlottant.setBougies(resultat);
                     }
                 });
 
             } catch (Exception e) {
+                signalerErreurActive("recompenses", "Chargement des récompenses impossible : " + e.getMessage());
                 runOnUiThread(() -> {
                     if (graphiqueFlottant != null) {
                         graphiqueFlottant.setBougies(
@@ -961,7 +1037,7 @@ public class MainActivity extends Activity {
         panneau.setBackground(fond);
 
         TextView titre = new TextView(this);
-        titre.setText("KEVIN PR SOCIAL  ⋮  GRAPHIQUE");
+        titre.setText("LMFK.bot");
         titre.setTextColor(Color.WHITE);
         titre.setTextSize(13);
         titre.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -980,6 +1056,13 @@ public class MainActivity extends Activity {
         entete.addView(titre, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
+        Button bascule = new Button(this);
+        bascule.setText("＋");
+        bascule.setContentDescription("Afficher ou masquer les détails");
+        bascule.setTextSize(17);
+        bascule.setAllCaps(false);
+        entete.addView(bascule, new LinearLayout.LayoutParams(dp(42), dp(34)));
+
         Button fermer = new Button(this);
         fermer.setText("❌");
         fermer.setContentDescription("Fermer");
@@ -989,80 +1072,83 @@ public class MainActivity extends Activity {
 
         panneau.addView(entete);
 
+        flottantMiniStats = new TextView(this);
+        flottantMiniStats.setText("✓ 0   ⌛ 0   $0.0000");
+        flottantMiniStats.setTextColor(Color.rgb(225, 232, 248));
+        flottantMiniStats.setTextSize(12);
+        flottantMiniStats.setSingleLine(true);
+        flottantMiniStats.setGravity(Gravity.CENTER_VERTICAL);
+        flottantMiniStats.setPadding(dp(5), dp(5), dp(5), dp(5));
+        panneau.addView(flottantMiniStats);
+
+        LinearLayout detailsFlottants = new LinearLayout(this);
+        detailsFlottants.setOrientation(LinearLayout.VERTICAL);
+        detailsFlottants.setVisibility(View.GONE);
+
+        bascule.setOnClickListener(v -> {
+            boolean ouvrir = detailsFlottants.getVisibility() != View.VISIBLE;
+            detailsFlottants.setVisibility(ouvrir ? View.VISIBLE : View.GONE);
+            bascule.setText(ouvrir ? "−" : "＋");
+        });
+
         flottantStatut = new TextView(this);
         flottantStatut.setText("Aucune tâche en cours");
         flottantStatut.setTextColor(Color.rgb(255, 190, 90));
         flottantStatut.setTextSize(11);
         flottantStatut.setPadding(dp(4), dp(3), dp(4), dp(5));
-        panneau.addView(flottantStatut);
+        detailsFlottants.addView(flottantStatut);
 
-        flottantAccessService = new TextView(this);
-        flottantAccessQuetta = new TextView(this);
-        flottantAccessProfil = new TextView(this);
-        flottantAccessBouton = new TextView(this);
+        flottantErreursTitre = new TextView(this);
+        flottantErreursTitre.setTextColor(Color.rgb(255, 115, 115));
+        flottantErreursTitre.setTextSize(12);
+        flottantErreursTitre.setPadding(dp(4), dp(5), dp(4), dp(2));
+        flottantErreursTitre.setVisibility(View.GONE);
+        detailsFlottants.addView(flottantErreursTitre);
 
-        TextView[] diagnosticsAccess = {
-            flottantAccessService,
-            flottantAccessQuetta,
-            flottantAccessProfil,
-            flottantAccessBouton
-        };
+        flottantErreursConteneur = new LinearLayout(this);
+        flottantErreursConteneur.setOrientation(LinearLayout.VERTICAL);
+        flottantErreursConteneur.setVisibility(View.GONE);
+        detailsFlottants.addView(flottantErreursConteneur);
+        actualiserVueErreursActives();
 
-        for (TextView ligne : diagnosticsAccess) {
-            ligne.setTextColor(Color.rgb(175, 200, 225));
-            ligne.setTextSize(10);
-            ligne.setSingleLine(true);
-            ligne.setPadding(dp(4), dp(1), dp(4), dp(1));
-            panneau.addView(ligne);
-        }
+        flottantAccessService = null;
+        flottantAccessProfil = null;
+        flottantAccessBouton = null;
 
-        graphiqueFlottant = new GraphiqueFlottant();
-        panneau.addView(graphiqueFlottant,
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dp(65)));
-
-        flottantLikes = new TextView(this);
-        flottantFollows = new TextView(this);
-        flottantTerminees = new TextView(this);
+        flottantFaites = new TextView(this);
+        flottantConfirmees = new TextView(this);
+        flottantNonConfirmees = new TextView(this);
         flottantGains = new TextView(this);
-        flottantDiagnosticRegistre = new TextView(this);
-        flottantDiagnosticTotal = new TextView(this);
-        flottantDiagnosticEtat = new TextView(this);
-
-        flottantDiagnosticRegistre.setText("📁 …");
-        flottantDiagnosticTotal.setText("🏅 —");
+        flottantDelai = new TextView(this);
 
         TextView[] statistiques = {
-            flottantFollows, flottantTerminees, flottantGains,
-            flottantDiagnosticRegistre, flottantDiagnosticTotal
+            flottantFaites,
+            flottantConfirmees,
+            flottantNonConfirmees,
+            flottantGains
         };
 
         for (TextView statistique : statistiques) {
             statistique.setTextColor(Color.rgb(220, 228, 242));
             statistique.setTextSize(12);
-            statistique.setGravity(Gravity.CENTER);
+            statistique.setGravity(Gravity.CENTER_VERTICAL);
             statistique.setSingleLine(true);
-            statistique.setPadding(dp(2), dp(2), dp(2), dp(2));
+            statistique.setPadding(dp(5), dp(3), dp(5), dp(3));
         }
 
-        LinearLayout rangeePrincipale = new LinearLayout(this);
-        rangeePrincipale.setOrientation(LinearLayout.HORIZONTAL);
+        flottantDelai.setTextColor(Color.rgb(175, 200, 225));
+        flottantDelai.setTextSize(11);
+        flottantDelai.setSingleLine(true);
+        flottantDelai.setPadding(dp(5), dp(4), dp(5), dp(4));
+        flottantDelai.setVisibility(View.GONE);
 
-        LinearLayout rangeeSecondaire = new LinearLayout(this);
-        rangeeSecondaire.setOrientation(LinearLayout.HORIZONTAL);
-
-        for (int i = 0; i < 3; i++) {
-            rangeePrincipale.addView(statistiques[i],
-                new LinearLayout.LayoutParams(0, dp(32), 1));
+        for (TextView statistique : statistiques) {
+            detailsFlottants.addView(statistique,
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, dp(27)));
         }
 
-        for (int i = 3; i < 5; i++) {
-            rangeeSecondaire.addView(statistiques[i],
-                new LinearLayout.LayoutParams(0, dp(30), 1));
-        }
-
-        panneau.addView(rangeePrincipale);
-        panneau.addView(rangeeSecondaire);
+        detailsFlottants.addView(flottantDelai);
 
         LinearLayout tailles = new LinearLayout(this);
         tailles.setOrientation(LinearLayout.HORIZONTAL);
@@ -1072,7 +1158,10 @@ public class MainActivity extends Activity {
 
         final WindowManager.LayoutParams params =
                 new WindowManager.LayoutParams(
-                        dp(300), dp(320),
+                        dp(getSharedPreferences("lmfk_panel", MODE_PRIVATE)
+                                .getInt("width_dp", 300)),
+                        dp(getSharedPreferences("lmfk_panel", MODE_PRIVATE)
+                                .getInt("height_dp", 125)),
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                                 : WindowManager.LayoutParams.TYPE_PHONE,
@@ -1099,10 +1188,12 @@ public class MainActivity extends Activity {
                 params.height = Math.min(dp(hauteurs[index]), maxH);
                 if (panneauFlottant != null) {
                     fenetreFlottante.updateViewLayout(panneauFlottant, params);
+                    memoriserTaillePanneau(params);
                 }
             });
         }
-        panneau.addView(tailles);
+        detailsFlottants.addView(tailles);
+        panneau.addView(detailsFlottants);
 
         LinearLayout commandes = new LinearLayout(this);
         commandes.setOrientation(LinearLayout.HORIZONTAL);
@@ -1115,9 +1206,34 @@ public class MainActivity extends Activity {
         commandes.addView(pleinEcran, new LinearLayout.LayoutParams(0,
                 dp(34), 1));
 
+        Button demarrer = new Button(this);
+        demarrer.setText("▶");
+        demarrer.setContentDescription("Activer le travail");
+        demarrer.setTextSize(17);
+        demarrer.setAllCaps(false);
+        commandes.addView(demarrer,
+                new LinearLayout.LayoutParams(0, dp(38), 1));
+        demarrer.setOnClickListener(v -> demarrerTravailDepuisPanneau());
+
+        Button arreter = new Button(this);
+        arreter.setText("■");
+        arreter.setContentDescription("Arrêter le travail");
+        arreter.setTextSize(17);
+        arreter.setAllCaps(false);
+        commandes.addView(arreter,
+                new LinearLayout.LayoutParams(0, dp(38), 1));
+        arreter.setOnClickListener(v -> arreterTravailDepuisPanneau());
+        Button liberer = new Button(this);
+        liberer.setText("Libérer");
+        liberer.setContentDescription("Libérer la tâche réservée");
+        liberer.setTextSize(11);
+        liberer.setAllCaps(false);
+        commandes.addView(liberer,
+                new LinearLayout.LayoutParams(0, dp(38), 1));
+        liberer.setOnClickListener(v -> libererTacheDepuisPanneau());
+
+
         panneau.addView(commandes);
-
-
 
         titre.setOnTouchListener(new View.OnTouchListener() {
             private int departX, departY;
@@ -1140,7 +1256,11 @@ public class MainActivity extends Activity {
                     }
                     return true;
                 }
-                return event.getAction() == MotionEvent.ACTION_UP;
+                if (event.getAction() == MotionEvent.ACTION_UP) {
+                    memoriserTaillePanneau(params);
+                    return true;
+                }
+                return false;
             }
         });
 
@@ -1169,7 +1289,11 @@ public class MainActivity extends Activity {
                     }
                     return true;
                 }
-                return event.getAction() == MotionEvent.ACTION_UP;
+                if (event.getAction() == MotionEvent.ACTION_UP) {
+                    memoriserTaillePanneau(params);
+                    return true;
+                }
+                return false;
             }
         });
 
@@ -1185,15 +1309,12 @@ public class MainActivity extends Activity {
         panneauFlottant = panneau;
         try {
             fenetreFlottante.addView(panneauFlottant, params);
-            accessDiagHandler.removeCallbacks(accessDiagRunnable);
-            accessDiagHandler.post(accessDiagRunnable);
-            mettreAJourStatsFlottantes(nombreLikes, nombreFollows,
-                    gainsFlottants, tacheEnCours, tacheEnAttente,
+            mettreAJourStatsFlottantes(
+                    0, 0, 0, gainsFlottants, tacheEnCours, tacheEnAttente,
                     tacheEnAttente ? "⌛ VÉRIFICATION EN ATTENTE"
                             : tacheEnCours ? "📌 TÂCHE CONSERVÉE"
-                            : "⏸ PAUSE LOCALE");
-            actualiserDiagnosticFlottant();
-            actualiserRecompensesGraphique();
+                            : "⏸ PAUSE LOCALE",
+                    "");
         } catch (Exception e) {
             panneauFlottant = null;
             afficherErreur("Impossible d'afficher le panneau : " + e.getMessage());
@@ -1201,7 +1322,6 @@ public class MainActivity extends Activity {
     }
 
     private void fermerPanneauFlottant() {
-        accessDiagHandler.removeCallbacks(accessDiagRunnable);
         if (fenetreFlottante != null && panneauFlottant != null) {
             try {
                 fenetreFlottante.removeView(panneauFlottant);
@@ -1209,15 +1329,18 @@ public class MainActivity extends Activity {
             }
             panneauFlottant = null;
             flottantStatut = null;
-            flottantLikes = null;
-            flottantFollows = null;
-            flottantTerminees = null;
+            flottantFaites = null;
+            flottantConfirmees = null;
+            flottantNonConfirmees = null;
+            flottantDelai = null;
+            flottantMiniStats = null;
+            flottantErreursTitre = null;
+            flottantErreursConteneur = null;
             flottantGains = null;
             flottantDiagnosticRegistre = null;
             flottantDiagnosticTotal = null;
             flottantDiagnosticEtat = null;
             flottantAccessService = null;
-            flottantAccessQuetta = null;
             flottantAccessProfil = null;
             flottantAccessBouton = null;
             graphiqueFlottant = null;
