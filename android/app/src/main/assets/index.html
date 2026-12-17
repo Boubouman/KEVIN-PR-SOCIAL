@@ -51,7 +51,8 @@ footer{text-align:center;padding:20px;color:#64748b;font-size:12px}
 <div id="workMessage" style="color:#a8b7cc;margin:12px 0">Le travail automatique est désactivé.</div>
 <button id="startWorkButton" onclick="activerTravail()" style="background:#168b55;margin-bottom:10px">▶ ACTIVER LE TRAVAIL</button>
 <button id="stopWorkButton" onclick="arreterTravail()" style="background:#a83248">■ ARRÊTER LE TRAVAIL</button>
-<button id="releaseOldOrderButton" onclick="libererAncienneTache()" style="background:#b7791f;display:none;margin-top:10px">↪ LIBÉRER L’ANCIENNE TÂCHE</button>
+<button id="verifyLikeButton" onclick="verifierLikeManuellement()" style="background:#7651a8;display:none;margin-top:10px">✓ VÉRIFIER LIKE MANUELLEMENT</button>
+<button id="releaseOldOrderButton" onclick="libererAncienneTache()" style="background:#b7791f;display:none;margin-top:10px">↪ LIBÉRER LA TÂCHE</button>
 </div>
 <div class="card">
 <h3>📱 Instagram</h3>
@@ -466,34 +467,9 @@ async function chargerServices() {
 
 let comptesPage = 1;
 const comptesLimit = 100;
+let compteActifServeur = "";
 
 
-const LOCAL_PROFILE_KEY = "kevin_pr_social_selected_profile_v1";
-
-function lireProfilLocalSelectionne() {
-    try {
-        return localStorage.getItem(LOCAL_PROFILE_KEY) || "";
-    } catch (error) {
-        return "";
-    }
-}
-
-function selectionnerProfilLocal(username) {
-    const normalized = String(username || "").replace(/^@/, "").trim();
-    if (!normalized) return;
-
-    try {
-        const current = lireProfilLocalSelectionne();
-        if (current.toLowerCase() === normalized.toLowerCase()) {
-            localStorage.removeItem(LOCAL_PROFILE_KEY);
-        } else {
-            localStorage.setItem(LOCAL_PROFILE_KEY, normalized);
-        }
-        chargerComptes(comptesPage);
-    } catch (error) {
-        alert("Impossible d'enregistrer la sélection locale : " + error.message);
-    }
-}
 
 async function chargerComptes(page = comptesPage) {
     const list = document.getElementById("accountList");
@@ -515,6 +491,14 @@ async function chargerComptes(page = comptesPage) {
             throw new Error(
                 data.error || result.error || "Erreur API"
             );
+        }
+
+        const statusResponse = await fetch("/api/work/status");
+        const statusData = await statusResponse.json();
+        if (statusResponse.ok && statusData.ok === true) {
+            compteActifServeur = String(
+                statusData.account_identity || ""
+            ).replace(/^@/, "").trim().toLowerCase();
         }
 
         const accounts = Array.isArray(data.accounts)
@@ -616,7 +600,7 @@ async function chargerComptes(page = comptesPage) {
             details.textContent = lines.join("\n");
             card.appendChild(details);
 
-            const selectedProfile = lireProfilLocalSelectionne();
+            const selectedProfile = compteActifServeur;
             const isSelected = selectedProfile.toLowerCase() ===
                 String(username).replace(/^@/, "").toLowerCase();
 
@@ -626,8 +610,8 @@ async function chargerComptes(page = comptesPage) {
 
             const selectionLabel = document.createElement("p");
             selectionLabel.textContent = isSelected
-                ? "✓ Profil sélectionné localement"
-                : "Profil non sélectionné";
+                ? "✓ Compte actif sur le serveur"
+                : "Compte non sélectionné";
             selectionLabel.style.color = isSelected ? "#55d68b" : "#a8b7cc";
             selectionLabel.style.margin = "10px 0";
             card.appendChild(selectionLabel);
@@ -650,21 +634,20 @@ async function chargerComptes(page = comptesPage) {
                 button.style.background = couleur;
                 button.addEventListener("click", callback);
                 card.appendChild(button);
+                return button;
             }
 
             creerBoutonCompte(
-                isSelected ? "✓ Désélectionner ce compte" : "Sélectionner ce compte",
-                () => selectionnerProfilLocal(username),
+                isSelected ? "✓ COMPTE ACTIF" : "Sélectionner ce compte",
+                () => selectionnerCompteServeur(username),
                 "#168b55"
             );
 
-            creerBoutonCompte(
-                "Première tâche Like 🩷",
-                () => {
-                    actionMessage.textContent =
-                        "Information uniquement : ce bouton ne demande, n'attribue " +
-                        "et n'exécute aucune tâche Like rémunérée.";
-                },
+            const likeButton = creerBoutonCompte(
+                "Première tâche Like",
+                () => reserverLikeManuellement(
+                    username, actionMessage, likeButton
+                ),
                 "#7651a8"
             );
 
@@ -987,9 +970,80 @@ let quettaPollTimer = null;
 let quettaOpenTimeout = null;
 let liberationQuettaEnCours = false;
 let currentOrder = null;
+let reservationRecovery = null;
 let verificationEnCours = false;
 let verificationEnAttente = false;
 let tacheCompteIncompatible = false;
+
+
+function actualiserBoutonRecuperation() {
+    let button = document.getElementById("confirmReservationRecoveryButton");
+
+    if (!reservationRecovery) {
+        if (button) button.remove();
+        return;
+    }
+
+    const info = document.getElementById("workMessage");
+    if (!info) return;
+
+    if (!button) {
+        button = document.createElement("button");
+        button.id = "confirmReservationRecoveryButton";
+        button.type = "button";
+        button.textContent = "J’ai vérifié PR.SOCIAL : aucune tâche en attente";
+        button.style.display = "block";
+        button.style.width = "100%";
+        button.style.marginTop = "10px";
+        button.style.padding = "12px";
+        button.style.borderRadius = "10px";
+        button.style.border = "1px solid #d6a84f";
+        button.style.background = "#342a18";
+        button.style.color = "#ffe0a0";
+        button.style.fontWeight = "bold";
+
+        button.addEventListener("click", async () => {
+            if (!reservationRecovery || commandeEnCours) return;
+
+            const confirmed = window.confirm(
+                "As-tu vérifié PR.SOCIAL pour le compte concerné ?\n\n" +
+                "Confirme uniquement si aucune tâche n’est en attente. " +
+                "Si une tâche apparaît, ne confirme pas : utilise d’abord " +
+                "la libération manuelle lorsqu’une commande est enregistrée."
+            );
+            if (!confirmed) return;
+
+            commandeEnCours = true;
+            afficherEtatTravail("Confirmation de la réconciliation locale...");
+            try {
+                await envoyerCommande(
+                    "/api/work/recovery/confirm",
+                    {confirmed: true}
+                );
+                reservationRecovery = null;
+                afficherEtatTravail(
+                    "Récupération confirmée. Le travail reste arrêté."
+                );
+            } catch (error) {
+                afficherEtatTravail(
+                    "Récupération non confirmée : " + error.message
+                );
+            } finally {
+                commandeEnCours = false;
+                afficherEtatTravail(
+                    reservationRecovery
+                        ? "Réconciliation toujours nécessaire."
+                        : "Le travail automatique est désactivé."
+                );
+            }
+        });
+
+        info.insertAdjacentElement("afterend", button);
+    }
+
+    button.disabled = commandeEnCours;
+    button.style.opacity = commandeEnCours ? "0.5" : "1";
+}
 
 function afficherEtatTravail(message) {
     const status = document.getElementById("workStatus");
@@ -999,26 +1053,43 @@ function afficherEtatTravail(message) {
     const release = document.getElementById("releaseOldOrderButton");
 
     if (release) {
-        release.style.display = tacheCompteIncompatible ? "block" : "none";
+        release.style.display = currentOrder ? "block" : "none";
         release.disabled = commandeEnCours;
         release.style.opacity = commandeEnCours ? "0.5" : "1";
+    }
+
+    const verifyLike = document.getElementById("verifyLikeButton");
+    if (verifyLike) {
+        const isLike = Boolean(
+            currentOrder &&
+            String(currentOrder.action || "").toLowerCase() === "like"
+        );
+        verifyLike.style.display = isLike ? "block" : "none";
+        verifyLike.disabled = commandeEnCours || verificationEnCours;
+        verifyLike.style.opacity =
+            verifyLike.disabled ? "0.5" : "1";
     }
 
     status.textContent = travailActif ? "ACTIF" : "ARRÊTÉ";
     status.style.color = travailActif ? "#43df91" : "#ff7185";
     info.textContent = message;
-    start.disabled = travailActif;
+    actualiserBoutonRecuperation();
+    start.disabled = travailActif || Boolean(reservationRecovery);
     stop.disabled = !travailActif;
     start.style.opacity = travailActif ? "0.5" : "1";
     stop.style.opacity = travailActif ? "1" : "0.5";
     actualiserPanneauFlottant();
 }
 
-async function envoyerCommande(url) {
-    const response = await fetch(url, {
+async function envoyerCommande(url, body = null) {
+    const options = {
         method: "POST",
         headers: {"Content-Type": "application/json"}
-    });
+    };
+    if (body !== null) {
+        options.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, options);
 
     const raw = await response.text();
     let result;
@@ -1040,6 +1111,125 @@ async function envoyerCommande(url) {
     return result;
 }
 
+async function selectionnerCompteServeur(username) {
+    const normalized = String(username || "")
+        .replace(/^@/, "").trim().toLowerCase();
+
+    if (!normalized) return;
+
+    if (commandeEnCours || travailActif || currentOrder) {
+        alert(
+            "Arrête le travail et termine ou libère la tâche active " +
+            "avant de changer de compte."
+        );
+        return;
+    }
+
+    commandeEnCours = true;
+    let messageFinal = "Sélection du compte terminée.";
+    afficherEtatTravail("Sélection du compte auprès du serveur...");
+
+    try {
+        const result = await envoyerCommande(
+            "/api/accounts/select",
+            {username: normalized}
+        );
+
+        compteActifServeur = String(
+            result.account_identity || normalized
+        ).replace(/^@/, "").trim().toLowerCase();
+
+        await chargerComptes(comptesPage);
+        messageFinal = "Compte actif sélectionné : @" + compteActifServeur;
+    } catch (error) {
+        messageFinal = "Sélection du compte impossible : " + error.message;
+    } finally {
+        commandeEnCours = false;
+        afficherEtatTravail(messageFinal);
+    }
+}
+async function reserverLikeManuellement(username, actionMessage, button) {
+    const normalized = String(username || "")
+        .replace(/^@/, "").trim().toLowerCase();
+
+    if (commandeEnCours || travailActif || currentOrder) {
+        actionMessage.textContent =
+            "Arrête le travail automatique et termine ou libère la tâche active.";
+        return;
+    }
+
+    if (!normalized || normalized !== compteActifServeur) {
+        actionMessage.textContent =
+            "Sélectionne d'abord ce compte comme compte actif sur le serveur.";
+        return;
+    }
+
+    commandeEnCours = true;
+    if (button) button.disabled = true;
+    actionMessage.textContent =
+        "Demande d'une seule tâche Like auprès de PR.SOCIAL...";
+
+    let reserved = false;
+    let messageFinal = "Réservation Like terminée.";
+
+    try {
+        const result = await envoyerCommande("/api/work/like/next");
+        if (!result.order) {
+            throw new Error("La réponse ne contient aucune tâche.");
+        }
+
+        currentOrder = result.order;
+        verificationEnAttente = false;
+        reserved = true;
+
+        if (String(currentOrder.action || "").toLowerCase() !== "like") {
+            messageFinal =
+                "Une tâche a été réservée, mais son type est inattendu. " +
+                "Ne lance aucune autre tâche. Vérifie ou libère manuellement.";
+            afficherEtatTravail(messageFinal);
+            return;
+        }
+
+        messageFinal =
+            "Like réservé pour @" + normalized +
+            ". Vérifie ton action manuellement ou libère la tâche.";
+
+        afficherEtatTravail(messageFinal);
+
+        if (
+            window.Android &&
+            typeof Android.ouvrirInstagram === "function" &&
+            currentOrder.url
+        ) {
+            try {
+                Android.ouvrirInstagram(currentOrder.url);
+                actionMessage.textContent =
+                    "Like réservé et lien envoyé à Quetta. " +
+                    "Après ton action, utilise le bouton VÉRIFIER LIKE MANUELLEMENT.";
+            } catch (openError) {
+                messageFinal =
+                    "Like réservé, mais ouverture Quetta impossible : " +
+                    openError.message +
+                    ". La tâche est conservée pour traitement manuel.";
+                actionMessage.textContent = messageFinal;
+            }
+        } else {
+            messageFinal =
+                "Like réservé, mais l'ouverture Quetta est indisponible. " +
+                "La tâche est conservée pour traitement manuel.";
+            actionMessage.textContent = messageFinal;
+        }
+    } catch (error) {
+        messageFinal = reserved
+            ? "Tâche conservée. " + error.message
+            : "Réservation Like impossible : " + error.message;
+        actionMessage.textContent = messageFinal;
+    } finally {
+        commandeEnCours = false;
+        if (button) button.disabled = false;
+        afficherEtatTravail(messageFinal);
+    }
+}
 async function activerTravail() {
     if (commandeEnCours || travailActif || tacheCompteIncompatible || currentOrder) return;
     commandeEnCours = true;
@@ -1085,45 +1275,13 @@ function annulerAttenteQuetta() {
 }
 
 async function libererTacheApresEchecQuetta(order, raison) {
-    if (
-        !order ||
-        currentOrder !== order ||
-        liberationQuettaEnCours
-    ) return;
+    if (!order || currentOrder !== order) return;
 
-    liberationQuettaEnCours = true;
     annulerAttenteQuetta();
     clearTimeout(verificationTimer);
-
     afficherEtatTravail(
-        raison + " Libération de la tâche auprès de PR.SOCIAL..."
+        raison + " La tâche est conservée. Tu peux la libérer manuellement."
     );
-
-    try {
-        const resultat = await envoyerCommande("/api/work/ignore");
-
-        if (!resultat || resultat.released !== true) {
-            throw new Error("PR.SOCIAL n'a pas confirmé la libération.");
-        }
-
-        currentOrder = null;
-        verificationEnAttente = false;
-
-        afficherEtatTravail(
-            "Tâche libérée et confirmée par PR.SOCIAL."
-        );
-
-        if (travailActif) {
-            setTimeout(prendreProchaineTache, 3000);
-        }
-    } catch (error) {
-        afficherEtatTravail(
-            "Échec de libération : " + error.message +
-            ". La tâche est conservée ; aucune vérification automatique n'est envoyée."
-        );
-    } finally {
-        liberationQuettaEnCours = false;
-    }
 }
 
 function extraireProfilInstagram(url) {
@@ -1154,7 +1312,7 @@ function extraireProfilInstagram(url) {
 }
 
 async function prendreProchaineTache() {
-    if (!travailActif || currentOrder || tacheCompteIncompatible) return;
+    if (!travailActif || currentOrder || tacheCompteIncompatible || reservationRecovery) return;
 
     afficherEtatTravail("Réservation d'une tâche auprès de PR.SOCIAL...");
 
@@ -1269,15 +1427,29 @@ async function verifierTacheInterne() {
                 15,
                 Number(result.retry_after) || 60
             );
-            afficherEtatTravail(
-                "PR.SOCIAL vérifie encore ton action. Nouvelle vérification dans " +
-                retryAfter + " secondes..."
-            );
-            clearTimeout(verificationTimer);
-            verificationTimer = setTimeout(
-                verifierTache,
-                retryAfter * 1000
-            );
+
+            if (
+                currentOrder &&
+                String(currentOrder.action || "").toLowerCase() === "like"
+            ) {
+                clearTimeout(verificationTimer);
+                afficherEtatTravail(
+                    "PR.SOCIAL vérifie encore le Like. " +
+                    "La tâche reste réservée. Appuie de nouveau sur " +
+                    "VÉRIFIER LIKE MANUELLEMENT après " +
+                    retryAfter + " secondes au minimum."
+                );
+            } else {
+                afficherEtatTravail(
+                    "PR.SOCIAL vérifie encore ton Follow. Nouvelle vérification dans " +
+                    retryAfter + " secondes..."
+                );
+                clearTimeout(verificationTimer);
+                verificationTimer = setTimeout(
+                    verifierTache,
+                    retryAfter * 1000
+                );
+            }
             return;
         }
 
@@ -1301,9 +1473,22 @@ async function verifierTacheInterne() {
                 Number(result.reward || 0).toFixed(5)
             );
 
-            if (travailActif) {
+            if (action === "follow" && travailActif) {
                 setTimeout(prendreProchaineTache, retryAfter * 1000);
             }
+            return;
+        }
+
+        if (
+            currentOrder &&
+            String(currentOrder.action || "").toLowerCase() === "like"
+        ) {
+            afficherEtatTravail(
+                "Like non confirmé : " +
+                (result.error || "vérification impossible") +
+                ". La tâche est conservée. Tu peux réessayer manuellement " +
+                "ou utiliser LIBÉRER LA TÂCHE."
+            );
             return;
         }
 
@@ -1340,6 +1525,20 @@ async function verifierTacheInterne() {
     }
 }
 
+async function verifierLikeManuellement() {
+    if (
+        !currentOrder ||
+        String(currentOrder.action || "").toLowerCase() !== "like"
+    ) {
+        return;
+    }
+    if (verificationEnCours || commandeEnCours) return;
+
+    clearTimeout(verificationTimer);
+    verificationTimer = null;
+    await verifierTache();
+}
+
 async function verifierTache() {
     if (!currentOrder || verificationEnCours) return;
 
@@ -1354,13 +1553,18 @@ async function verifierTache() {
 
 
 async function libererAncienneTache() {
-    if (commandeEnCours || !tacheCompteIncompatible) return;
+    if (commandeEnCours || !currentOrder) return;
 
     commandeEnCours = true;
-    afficherEtatTravail("Libération de l'ancienne tâche auprès de PR.SOCIAL...");
+    annulerAttenteQuetta();
+    clearTimeout(verificationTimer);
+    afficherEtatTravail("Libération manuelle de la tâche auprès de PR.SOCIAL...");
 
     try {
-        await envoyerCommande("/api/work/stop");
+        if (travailActif) {
+            await envoyerCommande("/api/work/stop");
+        }
+
         const liberation = await envoyerCommande("/api/work/ignore");
 
         if (liberation.released !== true) {
@@ -1370,20 +1574,21 @@ async function libererAncienneTache() {
         currentOrder = null;
         tacheCompteIncompatible = false;
         verificationEnAttente = false;
-        clearTimeout(verificationTimer);
         travailActif = false;
+
+        afficherEtatTravail("Tâche libérée et confirmation reçue de PR.SOCIAL.");
 
     } catch (error) {
         afficherEtatTravail(
             "Libération impossible : " + error.message +
-            ". L'ancienne tâche est conservée."
+            ". La tâche est conservée."
         );
     } finally {
         commandeEnCours = false;
         afficherEtatTravail(
-            tacheCompteIncompatible
-                ? "Ancienne tâche toujours présente. Réessaie la libération."
-                : "Ancienne tâche libérée. Tu peux démarrer le travail."
+            currentOrder
+                ? "Tâche toujours réservée. Tu peux réessayer la libération manuelle."
+                : "Tâche libérée. Tu peux reprendre le travail."
         );
     }
 }
@@ -1393,19 +1598,26 @@ async function restaurerEtatTravail() {
         const response = await fetch("/api/work/status");
         const result = await response.json();
 
+        compteActifServeur = String(
+            result.account_identity || ""
+        ).replace(/^@/, "").trim().toLowerCase();
+
         currentOrder = result.active_order || null;
+        reservationRecovery = result.reservation_recovery || null;
         tacheCompteIncompatible = Boolean(
             currentOrder && result.active_order_account_matches === false
         );
-        travailActif = tacheCompteIncompatible
+        travailActif = (tacheCompteIncompatible || reservationRecovery)
             ? false
             : result.enabled === true;
         verificationEnAttente = false;
 
         afficherEtatTravail(
-            tacheCompteIncompatible
-                ? "ATTENTION : ancienne tâche liée à un autre compte. Libère-la avant de continuer."
-                : currentOrder
+            reservationRecovery
+                ? "ATTENTION : réservation potentiellement en attente. Vérifie PR.SOCIAL avant de confirmer la réconciliation."
+                : tacheCompteIncompatible
+                    ? "ATTENTION : ancienne tâche liée à un autre compte. Libère-la avant de continuer."
+                    : currentOrder
                     ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
                     : travailActif
                         ? "Travail actif. Recherche d'une tâche..."

@@ -28,10 +28,11 @@ API_BASE = os.getenv(
 
 API_TOKEN = os.getenv("PRSOCIAL_API_TOKEN", "")
 # Identité Android strictement verrouillée.
-ACCOUNT_IDENTITY = "kara.bed"
+ACCOUNT_IDENTITY = ""
 
 work_enabled = False
 active_order = None
+reservation_recovery = None
 service_cursor = 0
 state_lock = Lock()
 order_request_in_progress = False
@@ -71,11 +72,7 @@ def save_confirmed_reward(order, reward):
         or ""
     ).strip().lstrip("@").lower()
 
-    expected_account = str(
-        ACCOUNT_IDENTITY or ""
-    ).strip().lstrip("@").lower()
-
-    if not order_id or not account or account != expected_account:
+    if not order_id or not account:
         return False
 
     try:
@@ -135,7 +132,7 @@ def save_confirmed_reward(order, reward):
             return False
 
 
-def configure_android(data_dir, api_token, account_identity="kara.bed",
+def configure_android(data_dir, api_token, account_identity="",
                      api_base="https://api.pr.social/api/v1", html_path=None,
                      local_auth_token=None):
     """Configuration transmise par l'application Android au démarrage."""
@@ -145,7 +142,7 @@ def configure_android(data_dir, api_token, account_identity="kara.bed",
     STATE_FILE = private_dir / ".worker_state.json"
     REWARDS_FILE = private_dir / ".confirmed_rewards.json"
     API_TOKEN = api_token or ""
-    ACCOUNT_IDENTITY = "kara.bed"
+    ACCOUNT_IDENTITY = str(account_identity or "").strip().lstrip("@").lower()
     API_BASE = (api_base or "https://api.pr.social/api/v1").rstrip("/")
     HTML_FILE = Path(html_path) if html_path else None
     LOCAL_AUTH_TOKEN = local_auth_token or ""
@@ -157,7 +154,9 @@ def save_worker_state():
     state = {
         "work_enabled": work_enabled,
         "active_order": active_order,
-        "service_cursor": service_cursor
+        "reservation_recovery": reservation_recovery,
+        "service_cursor": service_cursor,
+        "account_identity": ACCOUNT_IDENTITY
     }
     temporary_file = STATE_FILE.with_name(".worker_state.json.tmp")
     try:
@@ -172,7 +171,7 @@ def save_worker_state():
 
 
 def restore_worker_state():
-    global work_enabled, active_order, service_cursor
+    global work_enabled, active_order, reservation_recovery, service_cursor, ACCOUNT_IDENTITY
 
     try:
         state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -180,10 +179,19 @@ def restore_worker_state():
             return
 
         work_enabled = False  # Redémarrage : reprise uniquement après action manuelle
+        saved_account = str(state.get("account_identity") or "").strip().lstrip("@").lower()
+        if saved_account:
+            ACCOUNT_IDENTITY = saved_account
 
         order = state.get("active_order")
         if isinstance(order, dict) and order.get("order_id") and order.get("url"):
             active_order = order
+
+        recovery = state.get("reservation_recovery")
+        if isinstance(recovery, dict) and recovery.get("account_identity"):
+            reservation_recovery = recovery
+            reservation_recovery["status"] = "reconciliation_required"
+            work_enabled = False
 
         service_cursor = max(0, int(state.get("service_cursor", 0)))
     except (OSError, ValueError, TypeError):
@@ -334,6 +342,107 @@ def accounts():
         "data": data
     }), status if status >= 400 else 200
 
+
+
+
+
+def _collect_instagram_usernames(value):
+    found = set()
+    if isinstance(value, dict):
+        for key in ("username", "account_identity", "identity"):
+            item = value.get(key)
+            if isinstance(item, str) and item.strip():
+                found.add(item.strip().lstrip("@").lower())
+        for child in value.values():
+            found.update(_collect_instagram_usernames(child))
+    elif isinstance(value, list):
+        for child in value:
+            found.update(_collect_instagram_usernames(child))
+    return found
+
+
+@app.post("/api/accounts/select")
+def select_account():
+    global ACCOUNT_IDENTITY, order_request_in_progress
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "invalid_json_body"}), 400
+
+    username = str(body.get("username") or "").strip().lstrip("@").lower()
+    if not username:
+        return jsonify({"ok": False, "error": "invalid_account_identity"}), 400
+    if not API_TOKEN:
+        return jsonify({"ok": False, "error": "api_token_not_configured"}), 503
+
+    with state_lock:
+        if reservation_recovery:
+            return jsonify({"ok": False, "error": "reservation_reconciliation_required"}), 409
+        if active_order:
+            return jsonify({"ok": False, "error": "active_order_must_be_released_first"}), 409
+        if work_enabled:
+            return jsonify({"ok": False, "error": "stop_worker_before_account_switch"}), 409
+        if order_request_in_progress:
+            return jsonify({"ok": False, "error": "order_request_in_progress"}), 409
+        order_request_in_progress = True
+        previous_account = ACCOUNT_IDENTITY
+
+    try:
+        found = False
+        page = 1
+        while page <= 100:
+            data, error, status = api_get("accounts", {
+                "platform": "instagram", "page": page, "limit": 500
+            })
+            if error:
+                return jsonify({"ok": False, **error}), status
+            if not isinstance(data, dict) or data.get("error"):
+                return jsonify({
+                    "ok": False,
+                    "error": data.get("error", "invalid_accounts_response")
+                    if isinstance(data, dict) else "invalid_accounts_response"
+                }), 502
+
+            found = username in _collect_instagram_usernames(data)
+            if found:
+                break
+
+            pagination = data.get("pagination") or data.get("meta") or {}
+            total_pages = (
+                pagination.get("total_pages")
+                or pagination.get("last_page")
+                or data.get("total_pages")
+            ) if isinstance(pagination, dict) else data.get("total_pages")
+
+            if total_pages is not None:
+                try:
+                    if page >= int(total_pages):
+                        break
+                except (TypeError, ValueError):
+                    break
+            else:
+                accounts_data = data.get("accounts")
+                if isinstance(accounts_data, list) and len(accounts_data) < 500:
+                    break
+                if not isinstance(accounts_data, list):
+                    break
+            page += 1
+
+        if not found:
+            return jsonify({"ok": False, "error": "instagram_account_not_found"}), 404
+
+        with state_lock:
+            if reservation_recovery or active_order or work_enabled:
+                return jsonify({"ok": False, "error": "account_switch_blocked"}), 409
+            ACCOUNT_IDENTITY = username
+            if not save_worker_state():
+                ACCOUNT_IDENTITY = previous_account
+                return jsonify({"ok": False, "error": "worker_state_save_failed"}), 500
+
+        return jsonify({"ok": True, "account_identity": username})
+    finally:
+        with state_lock:
+            order_request_in_progress = False
 
 
 @app.post("/api/accounts/add")
@@ -491,6 +600,12 @@ def start_work():
     global work_enabled
 
     with state_lock:
+        if not ACCOUNT_IDENTITY:
+            return jsonify({"ok": False, "error": "account_not_selected"}), 409
+        if reservation_recovery:
+            return jsonify({"ok": False, "error": "reservation_reconciliation_required"}), 409
+        if order_request_in_progress:
+            return jsonify({"ok": False, "error": "order_request_in_progress"}), 409
         if active_order and not order_matches_configured_account(active_order):
             return jsonify({
                 "ok": False,
@@ -552,11 +667,14 @@ def work_status():
         order = dict(active_order) if active_order else None
         enabled = work_enabled
         request_running = order_request_in_progress
+        recovery = dict(reservation_recovery) if reservation_recovery else None
 
     matches = order_matches_configured_account(order) if order else True
     pause_confirmed = not enabled and not order and not request_running
 
-    if enabled:
+    if recovery:
+        state_label = "RESERVATION A RECONCILIER"
+    elif enabled:
         state_label = "TRAVAIL ACTIF"
     elif request_running:
         state_label = "ARRÊT EN COURS"
@@ -569,6 +687,7 @@ def work_status():
         "ok": True,
         "enabled": enabled,
         "active_order": order,
+        "reservation_recovery": recovery,
         "account_identity": ACCOUNT_IDENTITY,
         "active_order_account_matches": matches,
         "active_order_requires_release": bool(order and not matches),
@@ -583,11 +702,15 @@ def work_status():
 
 @app.post("/api/work/next")
 def next_order():
-    global active_order, service_cursor, order_request_in_progress
+    global active_order, reservation_recovery, service_cursor, order_request_in_progress
 
     with state_lock:
+        if not ACCOUNT_IDENTITY:
+            return jsonify({"ok": False, "error": "account_not_selected"}), 409
         if not work_enabled:
             return jsonify({"ok": False, "error": "work_stopped"}), 409
+        if reservation_recovery:
+            return jsonify({"ok": False, "error": "reservation_reconciliation_required"}), 409
         if active_order:
             if not order_matches_configured_account(active_order):
                 return jsonify({
@@ -654,6 +777,21 @@ def next_order():
             ]
             service_cursor += 1
 
+        with state_lock:
+            recovery_marker = {
+                "action": "follow",
+                "service_id": int(selected["service_id"]),
+                "account_identity": ACCOUNT_IDENTITY,
+                "status": "reservation_request_started"
+            }
+            reservation_recovery = recovery_marker
+            if not save_worker_state():
+                reservation_recovery = None
+                return jsonify({
+                    "ok": False,
+                    "error": "reservation_intent_save_failed"
+                }), 500
+
         result, error, status = api_get("getOrder", {
             "service_id": int(selected["service_id"]),
             "account_identity": ACCOUNT_IDENTITY
@@ -695,11 +833,11 @@ def next_order():
             normalized_returned = (
                 str(returned_account).strip().lstrip("@").lower()
             )
-            if normalized_returned != "kara.bed":
+            if normalized_returned != str(ACCOUNT_IDENTITY or "").strip().lstrip("@").lower():
                 return jsonify({
                     "ok": False,
                     "error": "reserved_order_account_mismatch",
-                    "message": "Réservation refusée : le compte retourné ne correspond pas à kara.bed."
+                    "message": "Le compte retourné ne correspond pas au compte sélectionné."
                 }), 409
 
         try:
@@ -757,42 +895,26 @@ def next_order():
         with state_lock:
             active_order = new_order
             continue_work = work_enabled
+            reservation_recovery = None
             saved = save_worker_state()
+            if not saved:
+                reservation_recovery = recovery_marker
 
         if not saved:
             return jsonify({
                 "ok": False,
                 "error": "order_state_save_failed",
-                "order": new_order
+                "order": new_order,
+                "reconciliation_required": True
             }), 500
 
         if not continue_work:
-            ignored, ignore_error, ignore_status = api_get("ignore", {
-                "order_id": order_id,
-                "account_identity": ACCOUNT_IDENTITY
-            })
-
-            if (
-                not ignore_error
-                and isinstance(ignored, dict)
-                and ignored.get("ok") is True
-            ):
-                with state_lock:
-                    if active_order and active_order.get("order_id") == order_id:
-                        active_order = None
-                        save_worker_state()
-
-                return jsonify({
-                    "ok": False,
-                    "error": "work_stopped_order_released"
-                }), 409
-
             return jsonify({
                 "ok": False,
                 "error": "work_stopped_order_kept",
+                "message": "Le travail a été arrêté. La tâche reste réservée jusqu’à sa libération manuelle.",
                 "order": new_order
             }), 409
-
         return jsonify({
             "ok": True,
             "existing": False,
@@ -802,6 +924,155 @@ def next_order():
     finally:
         with state_lock:
             order_request_in_progress = False
+
+
+@app.post("/api/work/like/next")
+def next_like_order():
+    global active_order, reservation_recovery, order_request_in_progress
+
+    with state_lock:
+        if not ACCOUNT_IDENTITY:
+            return jsonify({"ok": False, "error": "account_not_selected"}), 409
+        if reservation_recovery:
+            return jsonify({"ok": False, "error": "reservation_reconciliation_required"}), 409
+        if work_enabled:
+            return jsonify({"ok": False, "error": "stop_worker_before_manual_like"}), 409
+        if active_order:
+            return jsonify({
+                "ok": False,
+                "error": "active_order_must_be_released_or_checked",
+                "order": active_order
+            }), 409
+        if order_request_in_progress:
+            return jsonify({"ok": False, "error": "order_request_in_progress"}), 409
+        order_request_in_progress = True
+        selected_account = ACCOUNT_IDENTITY
+
+    try:
+        data, error, status = api_get("services")
+        if error:
+            return jsonify({"ok": False, **error}), status
+        if not isinstance(data, dict) or data.get("error"):
+            return jsonify({
+                "ok": False,
+                "error": data.get("error", "invalid_services_response")
+                if isinstance(data, dict) else "invalid_services_response"
+            }), 502
+
+        available_services = []
+        for service in data.get("services", []):
+            if not isinstance(service, dict):
+                continue
+            if str(service.get("platform", "")).lower() != "instagram":
+                continue
+            if str(service.get("action", "")).lower() != "like":
+                continue
+            try:
+                available = int(service.get("available", 0) or 0)
+                service_id = int(service.get("service_id"))
+            except (TypeError, ValueError):
+                continue
+            if available > 0 and service_id > 0:
+                available_services.append({**service, "service_id": service_id})
+
+        if not available_services:
+            return jsonify({"ok": False, "error": "no_instagram_like_tasks_available"}), 404
+
+        available_services.sort(key=lambda item: item["service_id"])
+        selected = available_services[0]
+
+        with state_lock:
+            recovery_marker = {
+                "action": "like",
+                "service_id": selected["service_id"],
+                "account_identity": selected_account,
+                "status": "reservation_request_started"
+            }
+            reservation_recovery = recovery_marker
+            if not save_worker_state():
+                reservation_recovery = None
+                return jsonify({
+                    "ok": False,
+                    "error": "reservation_intent_save_failed"
+                }), 500
+
+        result, error, status = api_get("getOrder", {
+            "service_id": selected["service_id"],
+            "account_identity": selected_account
+        })
+        if error:
+            return jsonify({"ok": False, **error}), status
+        if not isinstance(result, dict):
+            return jsonify({"ok": False, "error": "invalid_order_response"}), 502
+
+        order_data = result.get("response")
+        if not isinstance(order_data, dict):
+            return jsonify({
+                "ok": False,
+                "error": result.get("error", "invalid_order_response"),
+                "retry_after": result.get("retry_after", 0),
+                "api": result
+            }), 409
+
+        returned_account = order_data.get("account_identity") or order_data.get("account")
+        if returned_account:
+            normalized = str(returned_account).strip().lstrip("@").lower()
+            if normalized != selected_account:
+                return jsonify({"ok": False, "error": "reserved_order_account_mismatch"}), 409
+
+        try:
+            order_id = int(order_data.get("id"))
+            reward = float(order_data.get("reward", selected.get("reward", 0)) or 0)
+            if reward < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "invalid_order_data"}), 502
+
+        url = str(order_data.get("url") or "").strip()
+        if not url:
+            return jsonify({"ok": False, "error": "incomplete_order_response"}), 502
+
+        try:
+            retry_after = max(0, int(
+                order_data.get("retry_after", selected.get("delay", 0)) or 0
+            ))
+        except (TypeError, ValueError):
+            retry_after = 0
+
+        new_order = {
+            "order_id": order_id,
+            "url": url,
+            "service_id": order_data.get("service_id", selected["service_id"]),
+            "action": "like",
+            "reward": reward,
+            "retry_after": retry_after,
+            "account_identity": selected_account,
+            "account": selected_account
+        }
+
+        with state_lock:
+            if active_order:
+                return jsonify({"ok": False, "error": "active_order_conflict"}), 409
+            active_order = new_order
+            reservation_recovery = None
+            saved = save_worker_state()
+            if not saved:
+                reservation_recovery = recovery_marker
+
+        if not saved:
+            return jsonify({
+                "ok": False,
+                "error": "order_state_save_failed",
+                "order": new_order,
+                "reconciliation_required": True
+            }), 500
+
+        return jsonify({"ok": True, "existing": False, "order": new_order})
+    finally:
+        with state_lock:
+            order_request_in_progress = False
+
+
 @app.post("/api/work/check")
 def check_order():
     global active_order
@@ -810,27 +1081,19 @@ def check_order():
         order = dict(active_order) if active_order else None
 
     if not order:
-        return jsonify({
-            "ok": False,
-            "error": "no_active_order"
-        }), 404
+        return jsonify({"ok": False, "error": "no_active_order"}), 404
 
-    account = str(
-        order.get("account_identity") or order.get("account") or ""
-    ).strip().lstrip("@").lower()
-
-    expected_account = str(ACCOUNT_IDENTITY or "").strip().lstrip("@").lower()
-
-    if not account or account != expected_account:
+    account = normalized_order_account(order)
+    if not account:
         return jsonify({
             "ok": False,
             "completed": False,
-            "error": "active_order_account_mismatch"
+            "error": "active_order_account_missing"
         }), 409
 
     result, error, status = api_get("check", {
         "order_id": order["order_id"],
-        "account_identity": ACCOUNT_IDENTITY
+        "account_identity": account
     })
 
     if error:
@@ -854,40 +1117,31 @@ def check_order():
                 "completed": False,
                 "pending": True,
                 "retry_after": retry_after,
-                "message": "Vérification Instagram en attente.",
+                "message": "Vérification PR.SOCIAL en attente.",
                 "order": order,
                 "api": result
             })
 
         reward = result.get("reward", order.get("reward", 0))
-
         if not save_confirmed_reward(order, reward):
             return jsonify({
                 "ok": False,
                 "completed": False,
                 "error": "reward_save_failed",
-                "message": "Impossible d'enregistrer la récompense. La tâche est conservée."
+                "message": "La tâche est conservée : récompense non enregistrée."
             }), 500
 
         with state_lock:
-            current_account = ""
-            if active_order:
-                current_account = str(
-                    active_order.get("account_identity")
-                    or active_order.get("account")
-                    or ""
-                ).strip().lstrip("@").lower()
-
             if (
                 not active_order
                 or active_order.get("order_id") != order["order_id"]
-                or current_account != expected_account
+                or normalized_order_account(active_order) != account
             ):
                 return jsonify({
                     "ok": False,
                     "completed": False,
                     "error": "active_order_changed",
-                    "message": "La récompense est enregistrée, mais la tâche active a changé."
+                    "message": "La tâche active a changé. Vérifie son état."
                 }), 409
 
             previous_order = active_order
@@ -899,7 +1153,7 @@ def check_order():
                     "ok": False,
                     "completed": False,
                     "error": "worker_state_save_failed",
-                    "message": "La récompense est enregistrée, mais la tâche n'a pas pu être clôturée."
+                    "message": "La tâche n'a pas pu être clôturée localement."
                 }), 500
 
         return jsonify({
@@ -907,37 +1161,49 @@ def check_order():
             "completed": True,
             "pending": False,
             "order_id": order["order_id"],
-            "account": ACCOUNT_IDENTITY,
+            "account": account,
             "reward": reward,
             "message": "Tâche confirmée et récompense enregistrée."
         })
 
-    api_error = result.get("error", "check_not_confirmed")
-
-    if api_error in (
-        "order_not_taken",
-        "account_not_linked",
-        "account_identity_invalid",
-        "completion_not_registered"
-    ):
-        with state_lock:
-            if (
-                active_order
-                and active_order.get("order_id") == order["order_id"]
-            ):
-                previous_order = active_order
-                active_order = None
-
-                if not save_worker_state():
-                    active_order = previous_order
-
+    # Toute erreur de vérification conserve la réservation.
     return jsonify({
         "ok": False,
         "completed": False,
-        "error": api_error,
-        "message": "La tâche n'est pas encore confirmée.",
+        "error": result.get("error", "check_not_confirmed"),
+        "message": "La tâche reste réservée. Seule une libération manuelle peut la libérer.",
+        "order": order,
         "api": result
     }), 409
+
+
+@app.post("/api/work/recovery/confirm")
+def confirm_reservation_recovery():
+    global reservation_recovery
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or body.get("confirmed") is not True:
+        return jsonify({"ok": False, "error": "explicit_confirmation_required"}), 400
+
+    with state_lock:
+        if not reservation_recovery:
+            return jsonify({"ok": False, "error": "no_recovery_required"}), 404
+        if active_order:
+            return jsonify({"ok": False, "error": "active_order_must_be_released_or_checked"}), 409
+        if work_enabled or order_request_in_progress:
+            return jsonify({"ok": False, "error": "worker_must_be_stopped"}), 409
+
+        previous_marker = reservation_recovery
+        reservation_recovery = None
+        if not save_worker_state():
+            reservation_recovery = previous_marker
+            return jsonify({"ok": False, "error": "worker_state_save_failed"}), 500
+
+    return jsonify({
+        "ok": True,
+        "cleared": True,
+        "message": "Verrou local de récupération retiré."
+    })
 
 
 @app.post("/api/work/ignore")
