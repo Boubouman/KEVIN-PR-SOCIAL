@@ -145,9 +145,7 @@ public class MainActivity extends Activity {
         String scheme = uri.getScheme();
         String host = uri.getHost();
 
-        if (scheme == null || host == null) {
-            return true;
-        }
+        if (scheme == null || host == null) return true;
 
         if ("http".equalsIgnoreCase(scheme)
                 && "127.0.0.1".equals(host)
@@ -155,23 +153,9 @@ public class MainActivity extends Activity {
             return "/".equals(uri.getPath()) ? false : true;
         }
 
-        if ("https".equalsIgnoreCase(scheme)
-                && ("instagram.com".equalsIgnoreCase(host)
-                || host.toLowerCase().endsWith(".instagram.com"))) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                retourInstagram = true;
-            } catch (Exception ignored) {
-            }
-            return true;
-        }
-
         if ("http".equalsIgnoreCase(scheme)
                 || "https".equalsIgnoreCase(scheme)) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
-            } catch (Exception ignored) {
-            }
+            ouvrirLienQuetta(url, false);
             return true;
         }
 
@@ -277,6 +261,101 @@ public class MainActivity extends Activity {
     }
 
 
+    private void ouvrirLienQuetta(String url, boolean instagramOnly) {
+        runOnUiThread(() -> {
+            try {
+                Uri uri = Uri.parse(url);
+                String scheme = uri.getScheme();
+                String host = uri.getHost();
+
+                boolean webLink = ("https".equalsIgnoreCase(scheme)
+                        || "http".equalsIgnoreCase(scheme))
+                        && host != null
+                        && uri.getUserInfo() == null;
+
+                boolean instagram = host != null
+                        && ("instagram.com".equalsIgnoreCase(host)
+                        || host.toLowerCase().endsWith(".instagram.com"));
+
+                if (!webLink || (instagramOnly && !instagram)) {
+                    Toast.makeText(this, "Lien invalide.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+
+                Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                intent.setPackage("net.quetta.browser");
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+
+                SharedPreferences diag = getSharedPreferences("kps_access_diag", MODE_PRIVATE);
+                if (instagramOnly) {
+                    diag.edit()
+                            .putString("profile", "")
+                            .putLong("scan_time", 0)
+                            .putLong("quetta_time", 0)
+                            .putString("quetta_package", "")
+                            .putLong("task_open_requested_at", 0)
+                            .commit();
+                }
+
+                if (instagramOnly) {
+                    diag.edit()
+                            .putLong("task_open_requested_at", System.currentTimeMillis())
+                            .commit();
+                }
+
+                startActivity(intent);
+                retourInstagram = instagram;
+
+            } catch (Exception e) {
+                retourInstagram = false;
+                Toast.makeText(
+                        this,
+                        "Quetta ne peut pas ouvrir ce lien. Aucun autre navigateur ne sera utilisé.",
+                        Toast.LENGTH_LONG
+                ).show();
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public boolean isQuettaProfileReady(String expectedProfile) {
+        if (expectedProfile == null || expectedProfile.trim().isEmpty()) return false;
+
+        SharedPreferences p = getSharedPreferences("kps_access_diag", MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        long requestedAt = p.getLong("task_open_requested_at", 0);
+        long scanTime = p.getLong("scan_time", 0);
+        long quettaTime = p.getLong("quetta_time", 0);
+
+        String expected = expectedProfile.trim().replace("@", "")
+                .toLowerCase(java.util.Locale.ROOT);
+        String detected = p.getString("profile", "").trim()
+                .replace("@", "").toLowerCase(java.util.Locale.ROOT);
+
+        return p.getBoolean("service_connected", false)
+                && now - p.getLong("service_time", 0) < 30000
+                && requestedAt > 0
+                && scanTime >= requestedAt
+                && quettaTime >= requestedAt
+                && now - scanTime < 10000
+                && now - quettaTime < 10000
+                && "net.quetta.browser".equals(
+                        p.getString("quetta_package", ""))
+                && expected.equals(detected);
+    }
+
+    @JavascriptInterface
+    public void ouvrirInstagram(String url) {
+        if (url == null) return;
+        ouvrirLienQuetta(url, true);
+    }
+
+    @JavascriptInterface
+    public void ouvrirLienExterne(String url) {
+        if (url == null) return;
+        ouvrirLienQuetta(url, false);
+    }
+
     @JavascriptInterface
     public void changerCleApi() {
         runOnUiThread(() -> {
@@ -381,7 +460,7 @@ public class MainActivity extends Activity {
                                 "configure_android",
                                 getFilesDir().getAbsolutePath(),
                                 token,
-                                "reinalove436",
+                                "kara.bed",
                                 "https://api.pr.social/api/v1",
                                 html.getAbsolutePath(),
                                 localToken
@@ -494,6 +573,16 @@ public class MainActivity extends Activity {
     private TextView flottantDiagnosticRegistre;
     private TextView flottantDiagnosticTotal;
     private TextView flottantDiagnosticEtat;
+    private TextView flottantAccessService, flottantAccessQuetta;
+    private TextView flottantAccessProfil, flottantAccessBouton;
+    private final android.os.Handler accessDiagHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable accessDiagRunnable = new Runnable() {
+        @Override public void run() {
+            actualiserDiagnosticAccessibiliteFlottant();
+            if (panneauFlottant != null) accessDiagHandler.postDelayed(this, 1000);
+        }
+    };
     private GraphiqueFlottant graphiqueFlottant;
     private int nombreLikes = 0, nombreFollows = 0;
     private double gainsFlottants = 0;
@@ -525,7 +614,7 @@ public class MainActivity extends Activity {
     @android.webkit.JavascriptInterface
     public void mettreAJourStatsFlottantes(
             int likes, int follows, double earned,
-            boolean enCours, boolean enAttente) {
+            boolean enCours, boolean enAttente, String etatPanneau) {
         runOnUiThread(() -> {
             nombreLikes = Math.max(0, likes);
             nombreFollows = Math.max(0, follows);
@@ -534,20 +623,54 @@ public class MainActivity extends Activity {
             tacheEnAttente = enAttente;
 
             int terminees = nombreLikes + nombreFollows;
-            if (flottantLikes != null) flottantLikes.setText("❤️ Likes : " + nombreLikes);
-            if (flottantFollows != null) flottantFollows.setText("👤 Abonnements : " + nombreFollows);
-            if (flottantTerminees != null) flottantTerminees.setText("✓ Terminées : " + terminees);
+
+            if (flottantFollows != null) flottantFollows.setText("👤 " + nombreFollows);
+            if (flottantTerminees != null) flottantTerminees.setText("✓ " + terminees);
             if (flottantGains != null) flottantGains.setText(String.format(
-                    java.util.Locale.US, "💰 Gains : $%.5f", gainsFlottants));
+                    java.util.Locale.US, "💰 $%.5f", gainsFlottants));
 
             if (flottantStatut != null) {
-                flottantStatut.setText(enAttente
-                        ? "EN ATTENTE DE VÉRIFICATION"
-                        : enCours ? "TÂCHE EN COURS" : "AUCUNE TÂCHE EN COURS");
+                flottantStatut.setText(
+                        etatPanneau == null || etatPanneau.trim().isEmpty()
+                                ? "⏸ PAUSE LOCALE"
+                                : etatPanneau
+                );
             }
         });
     }
 
+
+    private void actualiserDiagnosticAccessibiliteFlottant() {
+        if (panneauFlottant == null) return;
+        SharedPreferences p = getSharedPreferences("kps_access_diag", MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        boolean connected = p.getBoolean("service_connected", false)
+                && now - p.getLong("service_time", 0) < 30000;
+        boolean quetta = now - p.getLong("quetta_time", 0) < 10000;
+        String profile = p.getString("profile", "");
+        long scanTime = p.getLong("scan_time", 0);
+        int state = p.getInt("button_state", 0);
+        int follows = p.getInt("follow_count", 0);
+        int following = p.getInt("following_count", 0);
+        boolean recent = scanTime > 0 && now - scanTime < 10000;
+
+        if (flottantAccessService != null)
+            flottantAccessService.setText("ACCESSIBILITÉ : " + (connected ? "Connecté" : "Non confirmé"));
+        if (flottantAccessQuetta != null)
+            flottantAccessQuetta.setText("QUETTA : " + (quetta ? "Événement récent" : "En attente"));
+        if (flottantAccessProfil != null)
+            flottantAccessProfil.setText("PROFIL : " +
+                    (quetta && recent && !profile.isEmpty() ? "@" + profile : "Inconnu"));
+        if (flottantAccessBouton != null) {
+            String label = "Inconnu";
+            if (quetta && recent) {
+                if (follows + following > 1) label = "Ambigu (" + (follows + following) + " boutons)";
+                else if (follows + following == 1 && state == 1) label = "Suivre (page)";
+                else if (follows + following == 1 && state == 2) label = "Abonné(e) (page)";
+            }
+            flottantAccessBouton.setText("BOUTON PAGE : " + label + " — lecture seule");
+        }
+    }
 
     private void actualiserDiagnosticFlottant() {
         Thread diagnosticThread = new Thread(() -> {
@@ -592,13 +715,11 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (flottantDiagnosticRegistre != null) {
                         flottantDiagnosticRegistre.setText(
-                                "REGISTRE : " + registre);
+                                "📁 " + registre);
                     }
                     if (flottantDiagnosticTotal != null) {
                         flottantDiagnosticTotal.setText(
-                                "RÉCOMPENSES : " + total
-                                + "  (Likes " + likes
-                                + " / Abonnements " + follows + ")");
+                                "🏅 " + total);
                     }
                     if (flottantDiagnosticEtat != null) {
                         flottantDiagnosticEtat.setText(String.format(
@@ -831,7 +952,7 @@ public class MainActivity extends Activity {
 
         LinearLayout panneau = new LinearLayout(this);
         panneau.setOrientation(LinearLayout.VERTICAL);
-        panneau.setPadding(dp(14), dp(12), dp(14), dp(10));
+        panneau.setPadding(dp(8), dp(6), dp(8), dp(6));
 
         GradientDrawable fond = new GradientDrawable();
         fond.setColor(Color.rgb(19, 26, 43));
@@ -842,9 +963,9 @@ public class MainActivity extends Activity {
         TextView titre = new TextView(this);
         titre.setText("KEVIN PR SOCIAL  ⋮  GRAPHIQUE");
         titre.setTextColor(Color.WHITE);
-        titre.setTextSize(15);
+        titre.setTextSize(13);
         titre.setTypeface(null, android.graphics.Typeface.BOLD);
-        titre.setPadding(dp(4), dp(5), dp(4), dp(12));
+        titre.setPadding(dp(2), dp(2), dp(2), dp(4));
         LinearLayout entete = new LinearLayout(this);
         entete.setOrientation(LinearLayout.HORIZONTAL);
         entete.setGravity(Gravity.CENTER_VERTICAL);
@@ -854,7 +975,7 @@ public class MainActivity extends Activity {
         poignee.setTextColor(Color.rgb(175, 155, 255));
         poignee.setTextSize(25);
         poignee.setGravity(Gravity.CENTER);
-        entete.addView(poignee, new LinearLayout.LayoutParams(dp(42), dp(48)));
+        entete.addView(poignee, new LinearLayout.LayoutParams(dp(30), dp(34)));
 
         entete.addView(titre, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -864,7 +985,7 @@ public class MainActivity extends Activity {
         fermer.setContentDescription("Fermer");
         fermer.setTextSize(18);
         fermer.setAllCaps(false);
-        entete.addView(fermer, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        entete.addView(fermer, new LinearLayout.LayoutParams(dp(34), dp(34)));
 
         panneau.addView(entete);
 
@@ -875,10 +996,30 @@ public class MainActivity extends Activity {
         flottantStatut.setPadding(dp(4), dp(3), dp(4), dp(5));
         panneau.addView(flottantStatut);
 
+        flottantAccessService = new TextView(this);
+        flottantAccessQuetta = new TextView(this);
+        flottantAccessProfil = new TextView(this);
+        flottantAccessBouton = new TextView(this);
+
+        TextView[] diagnosticsAccess = {
+            flottantAccessService,
+            flottantAccessQuetta,
+            flottantAccessProfil,
+            flottantAccessBouton
+        };
+
+        for (TextView ligne : diagnosticsAccess) {
+            ligne.setTextColor(Color.rgb(175, 200, 225));
+            ligne.setTextSize(10);
+            ligne.setSingleLine(true);
+            ligne.setPadding(dp(4), dp(1), dp(4), dp(1));
+            panneau.addView(ligne);
+        }
+
         graphiqueFlottant = new GraphiqueFlottant();
         panneau.addView(graphiqueFlottant,
                 new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dp(175)));
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(65)));
 
         flottantLikes = new TextView(this);
         flottantFollows = new TextView(this);
@@ -888,31 +1029,50 @@ public class MainActivity extends Activity {
         flottantDiagnosticTotal = new TextView(this);
         flottantDiagnosticEtat = new TextView(this);
 
-        flottantDiagnosticRegistre.setText("REGISTRE : Vérification...");
-        flottantDiagnosticTotal.setText("RÉCOMPENSES : —");
-        flottantDiagnosticEtat.setText("DIAGNOSTIC : En attente");
+        flottantDiagnosticRegistre.setText("📁 …");
+        flottantDiagnosticTotal.setText("🏅 —");
 
-        TextView[] lignes = {
-            flottantLikes, flottantFollows, flottantTerminees, flottantGains,
-            flottantDiagnosticRegistre, flottantDiagnosticTotal,
-            flottantDiagnosticEtat
+        TextView[] statistiques = {
+            flottantFollows, flottantTerminees, flottantGains,
+            flottantDiagnosticRegistre, flottantDiagnosticTotal
         };
-        for (TextView ligne : lignes) {
-            ligne.setTextColor(Color.rgb(220, 228, 242));
-            ligne.setTextSize(12);
-            ligne.setPadding(dp(5), dp(3), dp(5), dp(3));
-            panneau.addView(ligne);
+
+        for (TextView statistique : statistiques) {
+            statistique.setTextColor(Color.rgb(220, 228, 242));
+            statistique.setTextSize(12);
+            statistique.setGravity(Gravity.CENTER);
+            statistique.setSingleLine(true);
+            statistique.setPadding(dp(2), dp(2), dp(2), dp(2));
         }
+
+        LinearLayout rangeePrincipale = new LinearLayout(this);
+        rangeePrincipale.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout rangeeSecondaire = new LinearLayout(this);
+        rangeeSecondaire.setOrientation(LinearLayout.HORIZONTAL);
+
+        for (int i = 0; i < 3; i++) {
+            rangeePrincipale.addView(statistiques[i],
+                new LinearLayout.LayoutParams(0, dp(32), 1));
+        }
+
+        for (int i = 3; i < 5; i++) {
+            rangeeSecondaire.addView(statistiques[i],
+                new LinearLayout.LayoutParams(0, dp(30), 1));
+        }
+
+        panneau.addView(rangeePrincipale);
+        panneau.addView(rangeeSecondaire);
 
         LinearLayout tailles = new LinearLayout(this);
         tailles.setOrientation(LinearLayout.HORIZONTAL);
         String[] icones = {"−", "□", "▣"};
-        int[] largeurs = {420, 500, 560};
-        int[] hauteurs = {260, 300, 340};
+        int[] largeurs = {260, 300, 330};
+        int[] hauteurs = {220, 250, 280};
 
         final WindowManager.LayoutParams params =
                 new WindowManager.LayoutParams(
-                        dp(500), dp(300),
+                        dp(300), dp(320),
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                                 : WindowManager.LayoutParams.TYPE_PHONE,
@@ -931,7 +1091,7 @@ public class MainActivity extends Activity {
             taille.setTextSize(22);
             taille.setAllCaps(false);
             tailles.addView(taille, new LinearLayout.LayoutParams(0,
-                    dp(43), 1));
+                    dp(32), 1));
             taille.setOnClickListener(v -> {
                 int maxW = getResources().getDisplayMetrics().widthPixels - dp(20);
                 int maxH = getResources().getDisplayMetrics().heightPixels - dp(50);
@@ -953,7 +1113,7 @@ public class MainActivity extends Activity {
         pleinEcran.setTextSize(25);
         pleinEcran.setAllCaps(false);
         commandes.addView(pleinEcran, new LinearLayout.LayoutParams(0,
-                dp(48), 1));
+                dp(34), 1));
 
         panneau.addView(commandes);
 
@@ -1002,7 +1162,7 @@ public class MainActivity extends Activity {
                     int maxH = getResources().getDisplayMetrics().heightPixels - dp(50);
                     params.width = Math.max(dp(260), Math.min(maxW,
                             departW - (int) (event.getRawX() - toucherX)));
-                    params.height = Math.max(dp(360), Math.min(maxH,
+                    params.height = Math.max(dp(190), Math.min(maxH,
                             departH + (int) (event.getRawY() - toucherY)));
                     if (panneauFlottant != null) {
                         fenetreFlottante.updateViewLayout(panneauFlottant, params);
@@ -1025,8 +1185,13 @@ public class MainActivity extends Activity {
         panneauFlottant = panneau;
         try {
             fenetreFlottante.addView(panneauFlottant, params);
+            accessDiagHandler.removeCallbacks(accessDiagRunnable);
+            accessDiagHandler.post(accessDiagRunnable);
             mettreAJourStatsFlottantes(nombreLikes, nombreFollows,
-                    gainsFlottants, tacheEnCours, tacheEnAttente);
+                    gainsFlottants, tacheEnCours, tacheEnAttente,
+                    tacheEnAttente ? "⌛ VÉRIFICATION EN ATTENTE"
+                            : tacheEnCours ? "📌 TÂCHE CONSERVÉE"
+                            : "⏸ PAUSE LOCALE");
             actualiserDiagnosticFlottant();
             actualiserRecompensesGraphique();
         } catch (Exception e) {
@@ -1036,6 +1201,7 @@ public class MainActivity extends Activity {
     }
 
     private void fermerPanneauFlottant() {
+        accessDiagHandler.removeCallbacks(accessDiagRunnable);
         if (fenetreFlottante != null && panneauFlottant != null) {
             try {
                 fenetreFlottante.removeView(panneauFlottant);
@@ -1050,6 +1216,10 @@ public class MainActivity extends Activity {
             flottantDiagnosticRegistre = null;
             flottantDiagnosticTotal = null;
             flottantDiagnosticEtat = null;
+            flottantAccessService = null;
+            flottantAccessQuetta = null;
+            flottantAccessProfil = null;
+            flottantAccessBouton = null;
             graphiqueFlottant = null;
         }
     }

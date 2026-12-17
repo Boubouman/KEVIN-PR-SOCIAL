@@ -163,12 +163,23 @@ function actualiserPanneauFlottant() {
     if (!window.Android ||
         typeof Android.mettreAJourStatsFlottantes !== "function") return;
 
+    const etatPanneau = tacheCompteIncompatible
+        ? "⚠ COMPTE INCOMPATIBLE"
+        : verificationEnAttente
+            ? "⌛ VÉRIFICATION EN ATTENTE"
+            : currentOrder
+                ? "📌 TÂCHE CONSERVÉE"
+                : travailActif
+                    ? "▶ TRAVAIL ACTIF"
+                    : "⏸ PAUSE LOCALE";
+
     Android.mettreAJourStatsFlottantes(
         Math.max(0, Math.floor(Number(stats.like) || 0)),
         Math.max(0, Math.floor(Number(stats.follow) || 0)),
         Math.max(0, Number(stats.earned) || 0),
         Boolean(currentOrder),
-        Boolean(verificationEnAttente)
+        Boolean(verificationEnAttente),
+        etatPanneau
     );
 }
 
@@ -384,7 +395,11 @@ function afficherServices(services) {
         openButton.textContent = "📱 Ouvrir Instagram";
         openButton.style.cssText = "margin-top:12px;background:#7048e8";
         openButton.onclick = () => {
-            window.location.href = "https://www.instagram.com/";
+            if (window.Android && typeof Android.ouvrirLienExterne === "function") {
+                Android.ouvrirLienExterne("https://www.instagram.com/");
+            } else {
+                afficherEtatTravail("Ouverture Quetta indisponible.");
+            }
         };
         row.appendChild(openButton);
 
@@ -451,6 +466,34 @@ async function chargerServices() {
 
 let comptesPage = 1;
 const comptesLimit = 100;
+
+
+const LOCAL_PROFILE_KEY = "kevin_pr_social_selected_profile_v1";
+
+function lireProfilLocalSelectionne() {
+    try {
+        return localStorage.getItem(LOCAL_PROFILE_KEY) || "";
+    } catch (error) {
+        return "";
+    }
+}
+
+function selectionnerProfilLocal(username) {
+    const normalized = String(username || "").replace(/^@/, "").trim();
+    if (!normalized) return;
+
+    try {
+        const current = lireProfilLocalSelectionne();
+        if (current.toLowerCase() === normalized.toLowerCase()) {
+            localStorage.removeItem(LOCAL_PROFILE_KEY);
+        } else {
+            localStorage.setItem(LOCAL_PROFILE_KEY, normalized);
+        }
+        chargerComptes(comptesPage);
+    } catch (error) {
+        alert("Impossible d'enregistrer la sélection locale : " + error.message);
+    }
+}
 
 async function chargerComptes(page = comptesPage) {
     const list = document.getElementById("accountList");
@@ -572,6 +615,83 @@ async function chargerComptes(page = comptesPage) {
 
             details.textContent = lines.join("\n");
             card.appendChild(details);
+
+            const selectedProfile = lireProfilLocalSelectionne();
+            const isSelected = selectedProfile.toLowerCase() ===
+                String(username).replace(/^@/, "").toLowerCase();
+
+            if (isSelected) {
+                card.style.border = "2px solid #168b55";
+            }
+
+            const selectionLabel = document.createElement("p");
+            selectionLabel.textContent = isSelected
+                ? "✓ Profil sélectionné localement"
+                : "Profil non sélectionné";
+            selectionLabel.style.color = isSelected ? "#55d68b" : "#a8b7cc";
+            selectionLabel.style.margin = "10px 0";
+            card.appendChild(selectionLabel);
+
+            const actionMessage = document.createElement("p");
+            actionMessage.style.whiteSpace = "pre-line";
+            actionMessage.style.color = "#a8b7cc";
+            actionMessage.style.margin = "10px 0";
+            card.appendChild(actionMessage);
+
+            function creerBoutonCompte(label, callback, couleur) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.textContent = label;
+                button.style.display = "block";
+                button.style.width = "100%";
+                button.style.marginTop = "8px";
+                button.style.padding = "10px";
+                button.style.borderRadius = "8px";
+                button.style.background = couleur;
+                button.addEventListener("click", callback);
+                card.appendChild(button);
+            }
+
+            creerBoutonCompte(
+                isSelected ? "✓ Désélectionner ce compte" : "Sélectionner ce compte",
+                () => selectionnerProfilLocal(username),
+                "#168b55"
+            );
+
+            creerBoutonCompte(
+                "Première tâche Like 🩷",
+                () => {
+                    actionMessage.textContent =
+                        "Information uniquement : ce bouton ne demande, n'attribue " +
+                        "et n'exécute aucune tâche Like rémunérée.";
+                },
+                "#7651a8"
+            );
+
+            creerBoutonCompte(
+                "Consulter les services",
+                () => {
+                    actionMessage.textContent =
+                        "Affichage des services disponibles. Cette liste est globale " +
+                        "et ne lance aucune tâche pour ce compte.";
+                    chargerServices();
+                },
+                "#236b9b"
+            );
+
+            creerBoutonCompte(
+                "Voir le statut",
+                () => {
+                    actionMessage.textContent = [
+                        "Compte : @" + String(username).replace(/^@/, ""),
+                        "Statut : " + status,
+                        "Vérification : " + verification,
+                        "Tâches réalisées : " + completed
+                    ].join("\n");
+                },
+                "#46566d"
+            );
+
             list.appendChild(card);
         });
 
@@ -826,7 +946,13 @@ function afficherTachesPerso() {
         if (task.url) {
             const open = document.createElement("button");
             open.textContent = "🔗 Ouvrir le lien";
-            open.onclick = () => window.open(task.url, "_blank");
+            open.onclick = () => {
+                if (window.Android && typeof Android.ouvrirLienExterne === "function") {
+                    Android.ouvrirLienExterne(task.url);
+                } else {
+                    afficherEtatTravail("Ouverture Quetta indisponible.");
+                }
+            };
             actions.appendChild(open);
         }
 
@@ -857,6 +983,9 @@ function afficherTachesPerso() {
 let travailActif = false;
 let commandeEnCours = false;
 let verificationTimer = null;
+let quettaPollTimer = null;
+let quettaOpenTimeout = null;
+let liberationQuettaEnCours = false;
 let currentOrder = null;
 let verificationEnCours = false;
 let verificationEnAttente = false;
@@ -944,6 +1073,86 @@ async function arreterTravail() {
     }
 }
 
+function annulerAttenteQuetta() {
+    if (quettaPollTimer !== null) {
+        clearTimeout(quettaPollTimer);
+        quettaPollTimer = null;
+    }
+    if (quettaOpenTimeout !== null) {
+        clearTimeout(quettaOpenTimeout);
+        quettaOpenTimeout = null;
+    }
+}
+
+async function libererTacheApresEchecQuetta(order, raison) {
+    if (
+        !order ||
+        currentOrder !== order ||
+        liberationQuettaEnCours
+    ) return;
+
+    liberationQuettaEnCours = true;
+    annulerAttenteQuetta();
+    clearTimeout(verificationTimer);
+
+    afficherEtatTravail(
+        raison + " Libération de la tâche auprès de PR.SOCIAL..."
+    );
+
+    try {
+        const resultat = await envoyerCommande("/api/work/ignore");
+
+        if (!resultat || resultat.released !== true) {
+            throw new Error("PR.SOCIAL n'a pas confirmé la libération.");
+        }
+
+        currentOrder = null;
+        verificationEnAttente = false;
+
+        afficherEtatTravail(
+            "Tâche libérée et confirmée par PR.SOCIAL."
+        );
+
+        if (travailActif) {
+            setTimeout(prendreProchaineTache, 3000);
+        }
+    } catch (error) {
+        afficherEtatTravail(
+            "Échec de libération : " + error.message +
+            ". La tâche est conservée ; aucune vérification automatique n'est envoyée."
+        );
+    } finally {
+        liberationQuettaEnCours = false;
+    }
+}
+
+function extraireProfilInstagram(url) {
+    try {
+        const parsed = new URL(url);
+        const host = parsed.hostname.toLowerCase();
+
+        if (host !== "instagram.com" && !host.endsWith(".instagram.com")) {
+            return null;
+        }
+
+        const parts = parsed.pathname.split("/").filter(Boolean);
+        if (!parts.length) return null;
+
+        const username = parts[0];
+        const reserved = new Set([
+            "p", "reel", "reels", "stories", "explore",
+            "accounts", "direct", "about", "developer"
+        ]);
+
+        if (reserved.has(username.toLowerCase())) return null;
+        if (!/^[a-zA-Z0-9._]{1,30}$/.test(username)) return null;
+
+        return username.toLowerCase();
+    } catch (_) {
+        return null;
+    }
+}
+
 async function prendreProchaineTache() {
     if (!travailActif || currentOrder || tacheCompteIncompatible) return;
 
@@ -963,9 +1172,85 @@ async function prendreProchaineTache() {
             ". Ouverture d'Instagram..."
         );
 
-        window.location.href = currentOrder.url;
+        if (!window.Android || typeof Android.ouvrirInstagram !== "function") {
+            throw new Error("Fonction d'ouverture Quetta indisponible.");
+        }
+        const openedOrder = currentOrder;
+        const expectedProfile = extraireProfilInstagram(openedOrder.url);
+
+        clearTimeout(verificationTimer);
+        annulerAttenteQuetta();
+
+        if (!expectedProfile) {
+            await libererTacheApresEchecQuetta(
+                openedOrder,
+                "URL non reconnue comme profil Instagram."
+            );
+            return;
+        }
+
+        if (
+            !window.Android ||
+            typeof Android.isQuettaProfileReady !== "function"
+        ) {
+            throw new Error("Détection du profil Quetta indisponible.");
+        }
+
+        Android.ouvrirInstagram(openedOrder.url);
+
+        afficherEtatTravail(
+            "Attente de l'affichage du profil @" + expectedProfile + " dans Quetta..."
+        );
+
+        const startedAt = Date.now();
+
+        function attendreProfilQuetta() {
+            if (currentOrder !== openedOrder || tacheCompteIncompatible) {
+                annulerAttenteQuetta();
+                return;
+            }
+
+            if (Android.isQuettaProfileReady(expectedProfile)) {
+                annulerAttenteQuetta();
+
+                afficherEtatTravail(
+                    "Profil @" + expectedProfile +
+                    " détecté. Vérification PR.SOCIAL dans 3 secondes..."
+                );
+
+                verificationTimer = setTimeout(() => {
+                    if (
+                        currentOrder === openedOrder &&
+                        !tacheCompteIncompatible
+                    ) {
+                        verifierTache();
+                    }
+                }, 3000);
+                return;
+            }
+
+            if (Date.now() - startedAt >= 45000) {
+                libererTacheApresEchecQuetta(
+                    openedOrder,
+                    "Profil @" + expectedProfile +
+                    " non détecté après 45 secondes."
+                );
+                return;
+            }
+
+            quettaPollTimer = setTimeout(attendreProfilQuetta, 500);
+        }
+
+        attendreProfilQuetta();
     } catch (error) {
-        afficherEtatTravail("Réservation impossible : " + error.message);
+        if (currentOrder) {
+            await libererTacheApresEchecQuetta(
+                currentOrder,
+                "Ouverture ou détection Quetta impossible : " + error.message
+            );
+        } else {
+            afficherEtatTravail("Réservation impossible : " + error.message);
+        }
     }
 }
 
@@ -1066,9 +1351,7 @@ async function verifierTache() {
     }
 }
 
-window.addEventListener("instagramReturned", () => {
-    if (currentOrder && !tacheCompteIncompatible) verifierTache();
-});
+
 
 async function libererAncienneTache() {
     if (commandeEnCours || !tacheCompteIncompatible) return;

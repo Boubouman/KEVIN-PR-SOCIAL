@@ -27,10 +27,8 @@ API_BASE = os.getenv(
 ).rstrip("/")
 
 API_TOKEN = os.getenv("PRSOCIAL_API_TOKEN", "")
-ACCOUNT_IDENTITY = os.getenv(
-    "PRSOCIAL_ACCOUNT_IDENTITY",
-    "reinalove436"
-)
+# Identité Android strictement verrouillée.
+ACCOUNT_IDENTITY = "kara.bed"
 
 work_enabled = False
 active_order = None
@@ -69,11 +67,15 @@ def save_confirmed_reward(order, reward):
     account = str(
         order.get("account_identity")
         or order.get("account")
-        or order.get("username")
+        or ACCOUNT_IDENTITY
         or ""
     ).strip().lstrip("@").lower()
 
-    if not order_id or not account:
+    expected_account = str(
+        ACCOUNT_IDENTITY or ""
+    ).strip().lstrip("@").lower()
+
+    if not order_id or not account or account != expected_account:
         return False
 
     try:
@@ -133,7 +135,7 @@ def save_confirmed_reward(order, reward):
             return False
 
 
-def configure_android(data_dir, api_token, account_identity="reinalove436",
+def configure_android(data_dir, api_token, account_identity="kara.bed",
                      api_base="https://api.pr.social/api/v1", html_path=None,
                      local_auth_token=None):
     """Configuration transmise par l'application Android au démarrage."""
@@ -143,7 +145,7 @@ def configure_android(data_dir, api_token, account_identity="reinalove436",
     STATE_FILE = private_dir / ".worker_state.json"
     REWARDS_FILE = private_dir / ".confirmed_rewards.json"
     API_TOKEN = api_token or ""
-    ACCOUNT_IDENTITY = account_identity or "reinalove436"
+    ACCOUNT_IDENTITY = "kara.bed"
     API_BASE = (api_base or "https://api.pr.social/api/v1").rstrip("/")
     HTML_FILE = Path(html_path) if html_path else None
     LOCAL_AUTH_TOKEN = local_auth_token or ""
@@ -520,10 +522,26 @@ def stop_work():
         work_enabled = False
         saved = save_worker_state()
         order_kept = active_order is not None
+        request_running = order_request_in_progress
+
+    pause_confirmed = saved and not order_kept and not request_running
+
+    if request_running:
+        state_label = "ARRÊT EN COURS"
+    elif order_kept:
+        state_label = "TÂCHE EN ATTENTE"
+    elif pause_confirmed:
+        state_label = "PAUSE LOCALE"
+    else:
+        state_label = "PAUSE NON CONFIRMÉE"
+
     return jsonify({
         "ok": True,
         "enabled": False,
         "active_order_kept": order_kept,
+        "request_in_progress": request_running,
+        "pause_confirmed": pause_confirmed,
+        "state_label": state_label,
         "saved": saved
     })
 
@@ -533,8 +551,19 @@ def work_status():
     with state_lock:
         order = dict(active_order) if active_order else None
         enabled = work_enabled
+        request_running = order_request_in_progress
 
     matches = order_matches_configured_account(order) if order else True
+    pause_confirmed = not enabled and not order and not request_running
+
+    if enabled:
+        state_label = "TRAVAIL ACTIF"
+    elif request_running:
+        state_label = "ARRÊT EN COURS"
+    elif order:
+        state_label = "TÂCHE EN ATTENTE"
+    else:
+        state_label = "PAUSE LOCALE"
 
     return jsonify({
         "ok": True,
@@ -542,7 +571,13 @@ def work_status():
         "active_order": order,
         "account_identity": ACCOUNT_IDENTITY,
         "active_order_account_matches": matches,
-        "active_order_requires_release": bool(order and not matches)
+        "active_order_requires_release": bool(order and not matches),
+        "request_in_progress": request_running,
+        "pause_confirmed": pause_confirmed,
+        "state_label": state_label,
+        "verification_status": (
+            "a_verifier_aupres_de_pr_social" if order else "aucune_tache_locale"
+        )
     })
 
 
@@ -590,7 +625,7 @@ def next_order():
                 continue
             if service.get("platform") != "instagram":
                 continue
-            if service.get("action") not in ("like", "follow"):
+            if service.get("action") != "follow":
                 continue
 
             try:
@@ -650,6 +685,22 @@ def next_order():
                 "retry_after": retry_after,
                 "api": result
             }), 409
+
+        returned_account = (
+            order_data.get("account_identity")
+            or order_data.get("account")
+        )
+
+        if returned_account:
+            normalized_returned = (
+                str(returned_account).strip().lstrip("@").lower()
+            )
+            if normalized_returned != "kara.bed":
+                return jsonify({
+                    "ok": False,
+                    "error": "reserved_order_account_mismatch",
+                    "message": "Réservation refusée : le compte retourné ne correspond pas à kara.bed."
+                }), 409
 
         try:
             order_id = int(order_data.get("id"))
@@ -718,7 +769,7 @@ def next_order():
         if not continue_work:
             ignored, ignore_error, ignore_status = api_get("ignore", {
                 "order_id": order_id,
-                "account_identity": account
+                "account_identity": ACCOUNT_IDENTITY
             })
 
             if (
@@ -963,49 +1014,6 @@ def ignore_order():
         "ok": True,
         "released": True
     })
-
-
-def start_server():
-    global active_order
-
-    with state_lock:
-        order = dict(active_order) if active_order else None
-
-    if not order:
-        return jsonify({
-            "ok": False,
-            "error": "no_active_order"
-        }), 404
-
-    original_account = str(
-        order.get("account_identity") or order.get("account") or ""
-    ).strip().lstrip("@").lower()
-
-    if not original_account:
-        return jsonify({
-            "ok": False,
-            "error": "order_account_missing"
-        }), 409
-
-    result, error, status = api_get("ignore", {
-        "order_id": order["order_id"],
-        "account_identity": original_account
-    })
-
-    if error:
-        return jsonify({"ok": False, **error}), status
-
-    if result.get("ok") is True:
-        with state_lock:
-            if active_order and active_order["order_id"] == order["order_id"]:
-                active_order = None
-                save_worker_state()
-        return jsonify({"ok": True, "released": True})
-
-    return jsonify({
-        "ok": False,
-        "error": result.get("error", "ignore_failed")
-    }), 409
 
 
 def start_server():
