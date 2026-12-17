@@ -1531,7 +1531,8 @@ async function verifierTacheInterne() {
 
         if (
             currentOrder &&
-            String(currentOrder.action || "").toLowerCase() === "like"
+            String(currentOrder.action || "").toLowerCase() === "like" &&
+            result.error !== "order_not_taken"
         ) {
             afficherEtatTravail(
                 "Like non confirmé : " +
@@ -1548,6 +1549,30 @@ async function verifierTacheInterne() {
             afficherEtatTravail("PR.SOCIAL ne signale aucune tâche active.");
             if (travailActif) {
                 setTimeout(prendreProchaineTache, 0);
+            }
+            return;
+        }
+
+        if (
+            result.error === "order_not_taken" &&
+            result.released === true
+        ) {
+            currentOrder = null;
+            verificationEnAttente = false;
+            clearTimeout(verificationTimer);
+            annulerCompteARebours();
+
+            afficherEtatTravail(
+                "PR.SOCIAL confirme que la tâche n'est plus attribuée. " +
+                "Aucune récompense ajoutée."
+            );
+
+            if (travailActif) {
+                setTimeout(() => {
+                    if (travailActif && !currentOrder) {
+                        prendreProchaineTache();
+                    }
+                }, 0);
             }
             return;
         }

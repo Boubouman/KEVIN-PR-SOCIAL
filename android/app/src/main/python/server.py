@@ -1074,6 +1074,29 @@ def next_like_order():
             order_request_in_progress = False
 
 
+def clear_active_order_if_matches(order_id, account):
+    """Retire uniquement la réservation locale exactement identifiée."""
+    global active_order
+
+    with state_lock:
+        current = active_order
+        if (
+            not isinstance(current, dict)
+            or current.get("order_id") != order_id
+            or normalized_order_account(current) != account
+        ):
+            return False, "active_order_changed"
+
+        previous_order = active_order
+        active_order = None
+
+        if not save_worker_state():
+            active_order = previous_order
+            return False, "worker_state_save_failed"
+
+    return True, None
+
+
 @app.post("/api/work/check")
 def check_order():
     global active_order
@@ -1167,6 +1190,27 @@ def check_order():
             "message": "Tâche confirmée et récompense enregistrée."
         })
 
+    if result.get("error") == "order_not_taken":
+        cleared, clear_error = clear_active_order_if_matches(
+            order["order_id"], account
+        )
+        if not cleared:
+            return jsonify({
+                "ok": False,
+                "completed": False,
+                "error": clear_error,
+                "message": "La réservation locale n'a pas été modifiée."
+            }), 409
+
+        return jsonify({
+            "ok": True,
+            "completed": False,
+            "released": True,
+            "already_unassigned": True,
+            "error": "order_not_taken",
+            "message": "PR.SOCIAL confirme que cette tâche n'est plus attribuée."
+        })
+
     # Toute erreur de vérification conserve la réservation.
     return jsonify({
         "ok": False,
@@ -1241,6 +1285,23 @@ def ignore_order():
 
     if error:
         return jsonify({"ok": False, **error}), status
+
+    if isinstance(result, dict) and result.get("error") == "order_not_taken":
+        cleared, clear_error = clear_active_order_if_matches(
+            order_id, original_account
+        )
+        if not cleared:
+            return jsonify({
+                "ok": False,
+                "error": clear_error
+            }), 409
+
+        return jsonify({
+            "ok": True,
+            "released": True,
+            "already_unassigned": True,
+            "message": "La tâche n'était déjà plus attribuée à ce compte."
+        })
 
     if not isinstance(result, dict) or result.get("ok") is not True:
         return jsonify({
