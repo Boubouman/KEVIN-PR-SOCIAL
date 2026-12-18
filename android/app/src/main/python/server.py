@@ -858,27 +858,26 @@ def next_order():
         returned_account = (
             order_data.get("account_identity")
             or order_data.get("account")
+            or ACCOUNT_IDENTITY
         )
 
-        if not returned_account:
+        normalized_returned = str(returned_account or "").strip().lstrip("@").lower()
+        normalized_configured = str(ACCOUNT_IDENTITY or "").strip().lstrip("@").lower()
+
+        if not normalized_configured:
             return jsonify({
                 "ok": False,
                 "error": "reserved_order_account_missing",
-                "message": "La réponse API ne précise pas le compte associé à la tâche.",
                 "reconciliation_required": True
             }), 409
 
-        if returned_account:
-            normalized_returned = (
-                str(returned_account).strip().lstrip("@").lower()
-            )
-            if normalized_returned != str(ACCOUNT_IDENTITY or "").strip().lstrip("@").lower():
-                return jsonify({
-                    "ok": False,
-                    "error": "reserved_order_account_mismatch",
-                    "message": "Le compte retourné ne correspond pas au compte sélectionné.",
-                    "reconciliation_required": True
-                }), 409
+        if normalized_returned != normalized_configured:
+            return jsonify({
+                "ok": False,
+                "error": "reserved_order_account_mismatch",
+                "message": "Le compte retourné ne correspond pas au compte sélectionné.",
+                "reconciliation_required": True
+            }), 409
 
         try:
             order_id = int(order_data.get("id"))
@@ -1058,16 +1057,12 @@ def next_like_order():
                 "api": result
             }), 409
 
-        returned_account = order_data.get("account_identity") or order_data.get("account")
-        if not returned_account:
-            return jsonify({
-                "ok": False,
-                "error": "reserved_order_account_missing",
-                "message": "La réponse API ne précise pas le compte associé à la tâche.",
-                "reconciliation_required": True
-            }), 409
-
-        normalized = str(returned_account).strip().lstrip("@").lower()
+        returned_account = (
+            order_data.get("account_identity")
+            or order_data.get("account")
+            or selected_account
+        )
+        normalized = str(returned_account or "").strip().lstrip("@").lower()
         if normalized != selected_account:
             return jsonify({
                 "ok": False,
