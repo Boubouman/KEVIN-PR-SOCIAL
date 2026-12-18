@@ -796,7 +796,8 @@ def next_order():
         if not available_services:
             return jsonify({
                 "ok": False,
-                "error": "no_instagram_tasks_available"
+                "error": "no_instagram_tasks_available",
+                "retry_after": 60
             }), 404
 
         available_services.sort(key=lambda item: item["service_id"])
@@ -908,15 +909,20 @@ def next_order():
             }), 502
 
         try:
-            retry_after = max(
-                0,
-                int(order_data.get(
-                    "retry_after",
-                    selected.get("delay", 0)
-                ) or 0)
+            api_retry_after = max(
+                0, int(order_data.get("retry_after") or 0)
             )
         except (TypeError, ValueError):
-            retry_after = 0
+            api_retry_after = 0
+
+        try:
+            service_delay = max(
+                0, int(selected.get("delay") or 0)
+            )
+        except (TypeError, ValueError):
+            service_delay = 0
+
+        retry_after = max(api_retry_after, service_delay)
 
         new_order = {
             "order_id": order_id,

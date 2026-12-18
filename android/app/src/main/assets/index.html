@@ -1671,20 +1671,32 @@ async function prendreProchaineTache() {
                 "La tâche est conservée : " + error.message + "."
             );
         } else {
-            afficherEtatTravail(
-                "Réservation non confirmée : " + error.message +
-                ". Vérifie l'état serveur avant toute nouvelle réservation."
+            const apiRetryAfter = Number(
+                error.result && error.result.retry_after
             );
 
-            // Pas de nouvelle réservation après un arrêt demandé
-            // ni après un résultat réseau incertain.
+            const retryAfter =
+                Number.isFinite(apiRetryAfter) && apiRetryAfter > 0
+                    ? Math.ceil(apiRetryAfter)
+                    : (
+                        error.code === "empty" ||
+                        error.code === "no_instagram_tasks_available"
+                    )
+                        ? 60
+                        : 0;
+
             if (
+                retryAfter > 0 &&
                 travailActif &&
-                !arretTravailDemande &&
-                error.code !== "client_request_timeout"
+                !arretTravailDemande
             ) {
+                afficherEtatTravail(
+                    "Réservation non confirmée : " + error.message +
+                    ". Nouvelle demande dans " + retryAfter + " secondes."
+                );
+
                 demarrerCompteARebours(
-                    3,
+                    retryAfter,
                     "Nouvelle réservation dans",
                     () => {
                         if (
@@ -1696,6 +1708,21 @@ async function prendreProchaineTache() {
                     },
                     "reservation"
                 );
+            } else {
+                travailActif = false;
+
+                try {
+                    await envoyerCommande("/api/work/stop");
+                    afficherEtatTravail(
+                        "Réservation non confirmée : " + error.message +
+                        ". Travail mis en pause : aucun délai fiable de relance n'a été fourni."
+                    );
+                } catch (stopError) {
+                    afficherEtatTravail(
+                        "Réservation non confirmée : " + error.message +
+                        ". Pause locale activée, mais arrêt serveur non confirmé."
+                    );
+                }
             }
         }
     }
@@ -1807,6 +1834,10 @@ async function verifierTacheInterne() {
             result.error === "order_not_taken" &&
             result.released === true
         ) {
+            const retryAfter = Math.max(
+                1, Number(currentOrder.retry_after) || 60
+            );
+
             currentOrder = null;
             verificationEnAttente = false;
             clearTimeout(verificationTimer);
@@ -1819,11 +1850,16 @@ async function verifierTacheInterne() {
             );
 
             if (travailActif) {
-                setTimeout(() => {
-                    if (travailActif && !currentOrder) {
-                        prendreProchaineTache();
-                    }
-                }, 0);
+                demarrerCompteARebours(
+                    retryAfter,
+                    "Nouvelle réservation dans",
+                    () => {
+                        if (travailActif && !currentOrder) {
+                            prendreProchaineTache();
+                        }
+                    },
+                    "reservation"
+                );
             }
             return;
         }
