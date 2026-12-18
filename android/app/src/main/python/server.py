@@ -412,8 +412,6 @@ def select_account():
         return jsonify({"ok": False, "error": "api_token_not_configured"}), 503
 
     with state_lock:
-        if reservation_recovery:
-            return jsonify({"ok": False, "error": "reservation_reconciliation_required"}), 409
         if active_order:
             return jsonify({"ok": False, "error": "active_order_must_be_released_first"}), 409
         if work_enabled:
@@ -468,7 +466,7 @@ def select_account():
             return jsonify({"ok": False, "error": "instagram_account_not_found"}), 404
 
         with state_lock:
-            if reservation_recovery or active_order or work_enabled:
+            if active_order or work_enabled:
                 return jsonify({"ok": False, "error": "account_switch_blocked"}), 409
             ACCOUNT_IDENTITY = username
             if not save_worker_state():
@@ -638,8 +636,6 @@ def start_work():
     with state_lock:
         if not ACCOUNT_IDENTITY:
             return jsonify({"ok": False, "error": "account_not_selected"}), 409
-        if reservation_recovery:
-            return jsonify({"ok": False, "error": "reservation_reconciliation_required"}), 409
         if order_request_in_progress:
             return jsonify({"ok": False, "error": "order_request_in_progress"}), 409
         if active_order and not order_matches_configured_account(active_order):
@@ -745,8 +741,6 @@ def next_order():
             return jsonify({"ok": False, "error": "account_not_selected"}), 409
         if not work_enabled:
             return jsonify({"ok": False, "error": "work_stopped"}), 409
-        if reservation_recovery:
-            return jsonify({"ok": False, "error": "reservation_reconciliation_required"}), 409
         if active_order:
             if not order_matches_configured_account(active_order):
                 return jsonify({
@@ -979,8 +973,6 @@ def next_like_order():
     with state_lock:
         if not ACCOUNT_IDENTITY:
             return jsonify({"ok": False, "error": "account_not_selected"}), 409
-        if reservation_recovery:
-            return jsonify({"ok": False, "error": "reservation_reconciliation_required"}), 409
         if work_enabled:
             return jsonify({"ok": False, "error": "stop_worker_before_manual_like"}), 409
         if active_order:
@@ -1331,11 +1323,11 @@ def confirm_reservation_recovery():
 
 @app.post("/api/work/ignore")
 def ignore_order():
-    if not check_lock.acquire(blocking=False):
+    if not check_lock.acquire(timeout=25):
         return jsonify({
             "ok": False,
             "error": "task_operation_in_progress",
-            "message": "Une vérification ou une libération est déjà en cours.",
+            "message": "La vérification est toujours en cours. La tâche est conservée.",
             "retry_after": 3
         }), 409
 

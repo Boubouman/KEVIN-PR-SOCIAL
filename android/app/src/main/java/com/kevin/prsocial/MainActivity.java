@@ -1206,6 +1206,52 @@ public class MainActivity extends Activity {
 
         detailsFlottants.addView(flottantDelai);
 
+        TextView titreLimites = new TextView(this);
+        titreLimites.setText("◈  LIMITES PR.SOCIAL");
+        titreLimites.setTextColor(Color.rgb(125, 195, 245));
+        titreLimites.setTextSize(11);
+        titreLimites.setTypeface(null, android.graphics.Typeface.BOLD);
+        titreLimites.setPadding(dp(5), dp(10), dp(5), dp(5));
+        detailsFlottants.addView(titreLimites);
+
+        String[] textesLimites = {
+                "⚡ API\n60 req/min • 50 000/jour",
+                "✓ TÂCHES\n25 000 maximum/jour",
+                "◉ COMPTES\n500 comptes liés",
+                "⏱ SERVICE\nDélai : 15 secondes",
+                "＋ FOLLOW / HEURE\n25 maximum observés",
+                "◷ FOLLOW / JOUR\n75 maximum observés"
+        };
+
+        for (int j = 0; j < textesLimites.length; j += 2) {
+            LinearLayout ligneLimites = new LinearLayout(this);
+            ligneLimites.setOrientation(LinearLayout.HORIZONTAL);
+
+            for (int k = j; k < Math.min(j + 2, textesLimites.length); k++) {
+                TextView carteLimite = new TextView(this);
+                carteLimite.setText(textesLimites[k]);
+                carteLimite.setTextColor(Color.rgb(220, 232, 247));
+                carteLimite.setTextSize(10);
+                carteLimite.setGravity(Gravity.CENTER_VERTICAL);
+                carteLimite.setSingleLine(false);
+                carteLimite.setPadding(dp(8), dp(6), dp(5), dp(6));
+                carteLimite.setBackground(creerFondFlottant(
+                        Color.rgb(35, 56, 83),
+                        Color.rgb(18, 31, 51),
+                        Color.rgb(68, 115, 170)));
+
+                LinearLayout.LayoutParams carteParams =
+                        new LinearLayout.LayoutParams(0, dp(48), 1f);
+                carteParams.setMargins(dp(2), dp(2), dp(2), dp(2));
+                ligneLimites.addView(carteLimite, carteParams);
+            }
+
+            detailsFlottants.addView(ligneLimites,
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+
         LinearLayout tailles = new LinearLayout(this);
         tailles.setOrientation(LinearLayout.HORIZONTAL);
         String[] icones = {"−", "□", "▣"};
