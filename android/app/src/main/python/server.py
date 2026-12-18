@@ -35,6 +35,7 @@ active_order = None
 reservation_recovery = None
 service_cursor = 0
 state_lock = Lock()
+check_lock = Lock()
 order_request_in_progress = False
 
 def normalized_order_account(order):
@@ -889,6 +890,7 @@ def next_order():
             "action": selected.get("action"),
             "reward": reward,
             "retry_after": retry_after,
+            "reserved_at": datetime.now(timezone.utc).timestamp(),
             "account_identity": ACCOUNT_IDENTITY,
             "account": ACCOUNT_IDENTITY
         }
@@ -1047,6 +1049,7 @@ def next_like_order():
             "action": "like",
             "reward": reward,
             "retry_after": retry_after,
+            "reserved_at": datetime.now(timezone.utc).timestamp(),
             "account_identity": selected_account,
             "account": selected_account
         }
@@ -1099,6 +1102,26 @@ def clear_active_order_if_matches(order_id, account):
 
 @app.post("/api/work/check")
 def check_order():
+    if not check_lock.acquire(blocking=False):
+        with state_lock:
+            order = dict(active_order) if active_order else None
+        return jsonify({
+            "ok": True,
+            "completed": False,
+            "pending": True,
+            "verification_in_progress": True,
+            "retry_after": 3,
+            "message": "Une vérification de cette tâche est déjà en cours.",
+            "order": order
+        })
+
+    try:
+        return _check_order_impl()
+    finally:
+        check_lock.release()
+
+
+def _check_order_impl():
     global active_order
 
     with state_lock:
@@ -1132,7 +1155,7 @@ def check_order():
     if result.get("ok") is True:
         if result.get("status") == "on_check":
             try:
-                retry_after = max(15, int(result.get("retry_after", 60) or 60))
+                retry_after = min(60, max(15, int(result.get("retry_after", 60) or 60)))
             except (TypeError, ValueError):
                 retry_after = 60
 
