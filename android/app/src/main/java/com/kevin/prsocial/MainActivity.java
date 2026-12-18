@@ -346,6 +346,16 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface
+    public int getQuettaFollowButtonState(String expectedProfile) {
+        if (!isQuettaProfileReady(expectedProfile)) return 0;
+
+        SharedPreferences p = getSharedPreferences(
+                "kps_access_diag", MODE_PRIVATE
+        );
+        return p.getInt("button_state", 0);
+    }
+
+    @JavascriptInterface
     public void ouvrirInstagram(String url) {
         if (url == null) return;
         ouvrirLienQuetta(url, true);
@@ -633,6 +643,8 @@ public class MainActivity extends Activity {
     private TextView flottantDiagnosticEtat;
     private TextView flottantAccessService;
     private TextView flottantAccessProfil, flottantAccessBouton;
+    private View flottantVoyantFollow;
+    private final Runnable flottantVoyantRunnable = () -> actualiserVoyantFollow();
     private GraphiqueFlottant graphiqueFlottant;
     private double gainsFlottants = 0;
     private boolean tacheEnCours = false, tacheEnAttente = false;
@@ -1100,6 +1112,11 @@ public class MainActivity extends Activity {
         poignee.setTextSize(25);
         poignee.setGravity(Gravity.CENTER);
         entete.addView(poignee, new LinearLayout.LayoutParams(dp(30), dp(34)));
+        flottantVoyantFollow = new View(this);
+        flottantVoyantFollow.setContentDescription("État Follow Instagram");
+        LinearLayout.LayoutParams voyantParams = new LinearLayout.LayoutParams(dp(11), dp(11));
+        voyantParams.setMargins(dp(3), 0, dp(9), 0);
+        entete.addView(flottantVoyantFollow, voyantParams);
 
         entete.addView(titre, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -1423,6 +1440,7 @@ public class MainActivity extends Activity {
         panneauFlottant = panneau;
         try {
             fenetreFlottante.addView(panneauFlottant, params);
+            actualiserVoyantFollow();
             mettreAJourStatsFlottantes(
                     0, 0, 0, gainsFlottants, tacheEnCours, tacheEnAttente,
                     tacheEnAttente ? "⌛ VÉRIFICATION EN ATTENTE"
@@ -1432,6 +1450,48 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             panneauFlottant = null;
             afficherErreur("Impossible d'afficher le panneau : " + e.getMessage());
+        }
+    }
+
+    private void actualiserVoyantFollow() {
+        final View voyant = flottantVoyantFollow;
+        if (voyant == null || panneauFlottant == null) return;
+
+        voyant.removeCallbacks(flottantVoyantRunnable);
+
+        int color = Color.rgb(135, 140, 150);
+        try {
+            SharedPreferences prefs = getSharedPreferences("kps_access_diag", MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            long scanTime = prefs.getLong("scan_time", 0);
+            long quettaTime = prefs.getLong("quetta_time", 0);
+            String profile = prefs.getString("profile", "").trim();
+            int state = prefs.getInt("button_state", 0);
+
+            boolean recent = scanTime > 0 && quettaTime > 0
+                    && now >= scanTime && now - scanTime < 10000
+                    && now >= quettaTime && now - quettaTime < 10000
+                    && "net.quetta.browser".equals(
+                            prefs.getString("quetta_package", ""))
+                    && !profile.isEmpty();
+
+            if (recent && state == 2) {
+                color = Color.rgb(45, 220, 105);
+            } else if (recent && state == 1) {
+                color = Color.rgb(245, 65, 75);
+            }
+        } catch (RuntimeException ignored) {
+            color = Color.rgb(135, 140, 150);
+        }
+
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(color);
+        dot.setStroke(dp(1), Color.rgb(225, 235, 245));
+        voyant.setBackground(dot);
+
+        if (flottantVoyantFollow == voyant && panneauFlottant != null) {
+            voyant.postDelayed(flottantVoyantRunnable, 1000);
         }
     }
 
@@ -1460,6 +1520,10 @@ public class MainActivity extends Activity {
             flottantAccessService = null;
             flottantAccessProfil = null;
             flottantAccessBouton = null;
+            if (flottantVoyantFollow != null) {
+                flottantVoyantFollow.removeCallbacks(flottantVoyantRunnable);
+            }
+            flottantVoyantFollow = null;
             graphiqueFlottant = null;
         }
     }

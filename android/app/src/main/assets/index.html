@@ -1406,6 +1406,80 @@ function annulerAttenteQuetta() {
     }
 }
 
+
+function attendreVerificationFollow(order, expectedProfile) {
+    annulerAttenteQuetta();
+
+    let quettaConfirmee = false;
+
+    const controler = () => {
+        if (currentOrder !== order || tacheCompteIncompatible) {
+            annulerAttenteQuetta();
+            return;
+        }
+
+        if (
+            !window.Android ||
+            typeof Android.isQuettaProfileReady !== "function" ||
+            typeof Android.getQuettaFollowButtonState !== "function"
+        ) {
+            annulerAttenteQuetta();
+            afficherEtatTravail(
+                "Diagnostic Quetta indisponible. La tâche est conservée."
+            );
+            return;
+        }
+
+        let pret = false;
+        try {
+            pret = Android.isQuettaProfileReady(expectedProfile);
+        } catch (_) {}
+
+        if (!pret) {
+            quettaPollTimer = setTimeout(controler, 500);
+            return;
+        }
+
+        if (!quettaConfirmee) {
+            quettaConfirmee = true;
+            afficherEtatTravail(
+                "Quetta confirmée. Surveillance du bouton Follow..."
+            );
+
+            quettaOpenTimeout = setTimeout(() => {
+                if (currentOrder !== order || tacheCompteIncompatible) {
+                    annulerAttenteQuetta();
+                    return;
+                }
+
+                annulerAttenteQuetta();
+                afficherEtatTravail(
+                    "Délai de 5 secondes écoulé. Vérification PR.SOCIAL..."
+                );
+                verifierTache();
+            }, 5000);
+        }
+
+        let etatBouton = 0;
+        try {
+            etatBouton = Android.getQuettaFollowButtonState(expectedProfile);
+        } catch (_) {}
+
+        if (etatBouton === 2) {
+            annulerAttenteQuetta();
+            afficherEtatTravail(
+                "Following détecté. Vérification immédiate auprès de PR.SOCIAL..."
+            );
+            verifierTache();
+            return;
+        }
+
+        quettaPollTimer = setTimeout(controler, 250);
+    };
+
+    controler();
+}
+
 async function libererTacheApresEchecQuetta(order, raison) {
     if (!order || currentOrder !== order) return;
 
@@ -1624,19 +1698,39 @@ async function prendreProchaineTache() {
 
         Android.ouvrirInstagram(openedOrder.url);
 
-        demarrerCompteARebours(
-            5,
-            "Vérification PR.SOCIAL dans",
-            () => {
-                if (
-                    currentOrder === openedOrder &&
-                    !tacheCompteIncompatible
-                ) {
-                    verifierTache();
+        if (
+            currentOrder === openedOrder &&
+            !tacheCompteIncompatible
+        ) {
+            const action = String(openedOrder.action || "").toLowerCase();
+
+            if (action === "follow") {
+                if (compteActifServeur) {
+                    attendreVerificationFollow(
+                        openedOrder,
+                        compteActifServeur
+                    );
+                } else {
+                    afficherEtatTravail(
+                        "Compte Instagram actif non identifié. La tâche est conservée."
+                    );
                 }
-            },
-            "verification"
-        );
+            } else if (action !== "like") {
+                demarrerCompteARebours(
+                    5,
+                    "Vérification PR.SOCIAL dans",
+                    () => {
+                        if (
+                            currentOrder === openedOrder &&
+                            !tacheCompteIncompatible
+                        ) {
+                            verifierTache();
+                        }
+                    },
+                    "verification"
+                );
+            }
+        }
     } catch (error) {
         // Le serveur peut renvoyer une tâche conservée avec HTTP 409
         // si l'arrêt a été demandé pendant la réservation.
