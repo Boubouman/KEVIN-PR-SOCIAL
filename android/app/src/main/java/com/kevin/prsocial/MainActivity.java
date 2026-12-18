@@ -469,6 +469,7 @@ public class MainActivity extends Activity {
 
                         module.callAttr("start_server");
                     } catch (Exception e) {
+                        backendLance = false;
                         afficherErreur("Erreur serveur : " + e.getMessage());
                     }
                 }
@@ -1046,6 +1047,24 @@ public class MainActivity extends Activity {
         return noms[index];
     }
 
+    private GradientDrawable creerFondFlottant(int haut, int bas, int bordure) {
+        GradientDrawable fond = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{haut, bas});
+        fond.setCornerRadius(dp(12));
+        fond.setStroke(dp(1), bordure);
+        return fond;
+    }
+
+    private void styliserBoutonFlottant(Button bouton, int haut, int bas, int bordure) {
+        bouton.setBackground(creerFondFlottant(haut, bas, bordure));
+        bouton.setTextColor(Color.WHITE);
+        bouton.setTypeface(null, android.graphics.Typeface.BOLD);
+        bouton.setElevation(dp(5));
+        bouton.setPadding(dp(5), dp(2), dp(5), dp(2));
+        bouton.setAllCaps(false);
+        bouton.setMinHeight(dp(34));
+    }
+
     private void afficherPanneauFlottant() {
         if (panneauFlottant != null) return;
 
@@ -1055,18 +1074,22 @@ public class MainActivity extends Activity {
         panneau.setOrientation(LinearLayout.VERTICAL);
         panneau.setPadding(dp(8), dp(6), dp(8), dp(6));
 
-        GradientDrawable fond = new GradientDrawable();
-        fond.setColor(Color.rgb(19, 26, 43));
-        fond.setCornerRadius(dp(20));
-        fond.setStroke(dp(2), Color.rgb(112, 72, 232));
+        GradientDrawable fond = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(31,48,83), Color.rgb(12,20,39), Color.rgb(20,15,48)});
+        fond.setCornerRadius(dp(22));
+        fond.setStroke(dp(2), Color.rgb(65,205,255));
         panneau.setBackground(fond);
+        panneau.setElevation(dp(14));
 
         TextView titre = new TextView(this);
-        titre.setText("LMFK.bot");
-        titre.setTextColor(Color.WHITE);
-        titre.setTextSize(13);
+        titre.setText("◆  LMFK BOT");
+        titre.setTextColor(Color.rgb(105,225,255));
+        titre.setTextSize(16);
+        titre.setLetterSpacing(0.08f);
         titre.setTypeface(null, android.graphics.Typeface.BOLD);
-        titre.setPadding(dp(2), dp(2), dp(2), dp(4));
+        titre.setShadowLayer(dp(7), 0, 0, Color.rgb(0,180,255));
+        titre.setPadding(dp(5), dp(4), dp(2), dp(6));
         LinearLayout entete = new LinearLayout(this);
         entete.setOrientation(LinearLayout.HORIZONTAL);
         entete.setGravity(Gravity.CENTER_VERTICAL);
@@ -1086,14 +1109,14 @@ public class MainActivity extends Activity {
         bascule.setText("＋");
         bascule.setContentDescription("Afficher ou masquer les détails");
         bascule.setTextSize(17);
-        bascule.setAllCaps(false);
+        styliserBoutonFlottant(bascule, Color.rgb(55,110,165), Color.rgb(24,49,88), Color.rgb(80,195,255));
         entete.addView(bascule, new LinearLayout.LayoutParams(dp(42), dp(34)));
 
         Button fermer = new Button(this);
         fermer.setText("❌");
         fermer.setContentDescription("Fermer");
-        fermer.setTextSize(18);
-        fermer.setAllCaps(false);
+        fermer.setTextSize(15);
+        styliserBoutonFlottant(fermer, Color.rgb(170,55,75), Color.rgb(85,25,48), Color.rgb(255,105,125));
         entete.addView(fermer, new LinearLayout.LayoutParams(dp(34), dp(34)));
 
         panneau.addView(entete);
@@ -1104,7 +1127,8 @@ public class MainActivity extends Activity {
         flottantMiniStats.setTextSize(12);
         flottantMiniStats.setSingleLine(true);
         flottantMiniStats.setGravity(Gravity.CENTER_VERTICAL);
-        flottantMiniStats.setPadding(dp(5), dp(5), dp(5), dp(5));
+        flottantMiniStats.setPadding(dp(9), dp(7), dp(9), dp(7));
+        flottantMiniStats.setBackground(creerFondFlottant(Color.rgb(31,55,83), Color.rgb(17,31,53), Color.rgb(45,155,210)));
         panneau.addView(flottantMiniStats);
 
         detailsFlottants = new LinearLayout(this);
@@ -1120,8 +1144,10 @@ public class MainActivity extends Activity {
         flottantStatut = new TextView(this);
         flottantStatut.setText("Aucune tâche en cours");
         flottantStatut.setTextColor(Color.rgb(255, 190, 90));
-        flottantStatut.setTextSize(11);
-        flottantStatut.setPadding(dp(4), dp(3), dp(4), dp(5));
+        flottantStatut.setTextSize(12);
+        flottantStatut.setTypeface(null, android.graphics.Typeface.BOLD);
+        flottantStatut.setBackground(creerFondFlottant(Color.rgb(65,53,36), Color.rgb(39,32,29), Color.rgb(210,155,75)));
+        flottantStatut.setPadding(dp(8), dp(7), dp(8), dp(7));
         detailsFlottants.addView(flottantStatut);
 
         flottantErreursTitre = new TextView(this);
@@ -1159,7 +1185,8 @@ public class MainActivity extends Activity {
             statistique.setTextSize(12);
             statistique.setGravity(Gravity.CENTER_VERTICAL);
             statistique.setSingleLine(true);
-            statistique.setPadding(dp(5), dp(3), dp(5), dp(3));
+            statistique.setPadding(dp(8), dp(4), dp(8), dp(4));
+            statistique.setBackground(creerFondFlottant(Color.rgb(34,49,75), Color.rgb(20,31,53), Color.rgb(55,105,155)));
         }
 
         flottantDelai.setTextColor(Color.rgb(175, 200, 225));
@@ -1167,7 +1194,8 @@ public class MainActivity extends Activity {
         flottantDelai.setSingleLine(false);
         flottantDelai.setGravity(Gravity.TOP | Gravity.START);
         flottantDelai.setHorizontallyScrolling(false);
-        flottantDelai.setPadding(dp(5), dp(4), dp(5), dp(4));
+        flottantDelai.setPadding(dp(8), dp(7), dp(8), dp(7));
+        flottantDelai.setBackground(creerFondFlottant(Color.rgb(30,54,72), Color.rgb(17,32,48), Color.rgb(50,170,195)));
         flottantDelai.setVisibility(View.GONE);
 
         for (TextView statistique : statistiques) {
@@ -1205,8 +1233,8 @@ public class MainActivity extends Activity {
             Button taille = new Button(this);
             taille.setText(icones[i]);
             taille.setContentDescription(nomsTaille(index));
-            taille.setTextSize(22);
-            taille.setAllCaps(false);
+            taille.setTextSize(20);
+            styliserBoutonFlottant(taille, Color.rgb(65,105,160), Color.rgb(25,43,76), Color.rgb(75,175,235));
             tailles.addView(taille, new LinearLayout.LayoutParams(0,
                     dp(32), 1));
             taille.setOnClickListener(v -> {
@@ -1241,8 +1269,8 @@ public class MainActivity extends Activity {
         Button pleinEcran = new Button(this);
         pleinEcran.setText("⛶");
         pleinEcran.setContentDescription("Plein écran");
-        pleinEcran.setTextSize(25);
-        pleinEcran.setAllCaps(false);
+        pleinEcran.setTextSize(23);
+        styliserBoutonFlottant(pleinEcran, Color.rgb(60,105,155), Color.rgb(25,43,76), Color.rgb(75,175,235));
         commandes.addView(pleinEcran, new LinearLayout.LayoutParams(0,
                 dp(34), 1));
 
@@ -1250,7 +1278,7 @@ public class MainActivity extends Activity {
         demarrer.setText("▶");
         demarrer.setContentDescription("Activer le travail");
         demarrer.setTextSize(17);
-        demarrer.setAllCaps(false);
+        styliserBoutonFlottant(demarrer, Color.rgb(25,190,130), Color.rgb(10,91,75), Color.rgb(75,255,190));
         commandes.addView(demarrer,
                 new LinearLayout.LayoutParams(0, dp(38), 1));
         demarrer.setOnClickListener(v -> demarrerTravailDepuisPanneau());
@@ -1259,7 +1287,7 @@ public class MainActivity extends Activity {
         arreter.setText("■");
         arreter.setContentDescription("Arrêter le travail");
         arreter.setTextSize(17);
-        arreter.setAllCaps(false);
+        styliserBoutonFlottant(arreter, Color.rgb(220,75,90), Color.rgb(105,30,48), Color.rgb(255,115,130));
         commandes.addView(arreter,
                 new LinearLayout.LayoutParams(0, dp(38), 1));
         arreter.setOnClickListener(v -> arreterTravailDepuisPanneau());
@@ -1267,7 +1295,7 @@ public class MainActivity extends Activity {
         liberer.setText("Libérer");
         liberer.setContentDescription("Libérer la tâche réservée");
         liberer.setTextSize(11);
-        liberer.setAllCaps(false);
+        styliserBoutonFlottant(liberer, Color.rgb(145,100,220), Color.rgb(65,43,125), Color.rgb(190,145,255));
         commandes.addView(liberer,
                 new LinearLayout.LayoutParams(0, dp(38), 1));
         liberer.setOnClickListener(v -> libererTacheDepuisPanneau());

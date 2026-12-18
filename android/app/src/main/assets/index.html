@@ -991,75 +991,82 @@ let compteAReboursTimer = null;
 let compteAReboursAffiche = "";
 
 let tacheCompteIncompatible = false;
+let reservationRecoveryTimer = null;
+let reservationRecoveryPollInProgress = false;
+let reservationRecoveryCheckRequired = false;
+
+function programmerSondageRecuperation(delai = 5000) {
+    if ((!reservationRecovery && !reservationRecoveryCheckRequired) ||
+        reservationRecoveryTimer !== null) return;
+    reservationRecoveryTimer = setTimeout(() => {
+        reservationRecoveryTimer = null;
+        sonderRecuperationReservation();
+    }, Math.max(1000, delai));
+}
+
+async function sonderRecuperationReservation() {
+    if (reservationRecoveryPollInProgress) return;
+    reservationRecoveryCheckRequired = true;
+    reservationRecoveryPollInProgress = true;
+
+    try {
+        const response = await fetch("/api/work/status");
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const result = await response.json();
+        const ancienneRecuperation = Boolean(reservationRecovery);
+
+        reservationRecovery = result.reservation_recovery || null;
+        reservationRecoveryCheckRequired = Boolean(reservationRecovery);
+        currentOrder = result.active_order || null;
+        tacheCompteIncompatible = Boolean(
+            currentOrder && result.active_order_account_matches === false
+        );
+        travailActif = !reservationRecovery &&
+            !tacheCompteIncompatible && result.enabled === true;
+
+        if (reservationRecovery) {
+            travailActif = false;
+            afficherEtatTravail(
+                "Réconciliation automatique en cours. Nouvelle vérification dans quelques secondes."
+            );
+            programmerSondageRecuperation(5000);
+        } else {
+            if (ancienneRecuperation) {
+                afficherEtatTravail(
+                    travailActif
+                        ? "Réconciliation terminée. Reprise automatique du travail."
+                        : "Réconciliation terminée. Le travail reste arrêté."
+                );
+            }
+
+            if (travailActif && !currentOrder && !tacheCompteIncompatible) {
+                prendreProchaineTache();
+            } else if (currentOrder) {
+                afficherEtatTravail("Une tâche réservée est conservée. Vérification nécessaire.");
+            }
+        }
+    } catch (error) {
+        reservationRecoveryCheckRequired = true;
+        afficherEtatTravail(
+            "État serveur temporairement inaccessible. Nouvelle vérification automatique ; aucune nouvelle réservation."
+        );
+        programmerSondageRecuperation(10000);
+    } finally {
+        reservationRecoveryPollInProgress = false;
+    }
+}
 
 
 function actualiserBoutonRecuperation() {
-    let button = document.getElementById("confirmReservationRecoveryButton");
+    const button = document.getElementById("confirmReservationRecoveryButton");
+    if (button) button.remove();
 
-    if (!reservationRecovery) {
-        if (button) button.remove();
-        return;
+    if (reservationRecovery) {
+        programmerSondageRecuperation();
+    } else if (reservationRecoveryTimer !== null) {
+        clearTimeout(reservationRecoveryTimer);
+        reservationRecoveryTimer = null;
     }
-
-    const info = document.getElementById("workMessage");
-    if (!info) return;
-
-    if (!button) {
-        button = document.createElement("button");
-        button.id = "confirmReservationRecoveryButton";
-        button.type = "button";
-        button.textContent = "J’ai vérifié PR.SOCIAL : aucune tâche en attente";
-        button.style.display = "block";
-        button.style.width = "100%";
-        button.style.marginTop = "10px";
-        button.style.padding = "12px";
-        button.style.borderRadius = "10px";
-        button.style.border = "1px solid #d6a84f";
-        button.style.background = "#342a18";
-        button.style.color = "#ffe0a0";
-        button.style.fontWeight = "bold";
-
-        button.addEventListener("click", async () => {
-            if (!reservationRecovery || commandeEnCours) return;
-
-            const confirmed = window.confirm(
-                "As-tu vérifié PR.SOCIAL pour le compte concerné ?\n\n" +
-                "Confirme uniquement si aucune tâche n’est en attente. " +
-                "Si une tâche apparaît, ne confirme pas : utilise d’abord " +
-                "la libération manuelle lorsqu’une commande est enregistrée."
-            );
-            if (!confirmed) return;
-
-            commandeEnCours = true;
-            afficherEtatTravail("Confirmation de la réconciliation locale...");
-            try {
-                await envoyerCommande(
-                    "/api/work/recovery/confirm",
-                    {confirmed: true}
-                );
-                reservationRecovery = null;
-                afficherEtatTravail(
-                    "Récupération confirmée. Le travail reste arrêté."
-                );
-            } catch (error) {
-                afficherEtatTravail(
-                    "Récupération non confirmée : " + error.message
-                );
-            } finally {
-                commandeEnCours = false;
-                afficherEtatTravail(
-                    reservationRecovery
-                        ? "Réconciliation toujours nécessaire."
-                        : "Le travail automatique est désactivé."
-                );
-            }
-        });
-
-        info.insertAdjacentElement("afterend", button);
-    }
-
-    button.disabled = commandeEnCours;
-    button.style.opacity = commandeEnCours ? "0.5" : "1";
 }
 
 function afficherEtatTravail(message) {
@@ -1091,8 +1098,8 @@ function afficherEtatTravail(message) {
     status.style.color = travailActif ? "#43df91" : "#ff7185";
     info.textContent = message;
     actualiserBoutonRecuperation();
-    start.disabled = travailActif || Boolean(reservationRecovery);
-    stop.disabled = (!travailActif && !demarrageTravailEnCours) || arretTravailEnCours || arretTravailDemande;
+    start.disabled = travailActif || commandeEnCours || demarrageTravailEnCours || tacheCompteIncompatible;
+    stop.disabled = (!travailActif && !demarrageTravailEnCours && !reservationRecovery) || arretTravailEnCours || arretTravailDemande;
     start.style.opacity = travailActif ? "0.5" : "1";
     stop.style.opacity = travailActif ? "1" : "0.5";
     actualiserPanneauFlottant();
@@ -1308,52 +1315,50 @@ async function reserverLikeManuellement(username, actionMessage, button) {
 async function activerTravail() {
     if (
         commandeEnCours || travailActif ||
-        tacheCompteIncompatible || currentOrder ||
-        reservationRecovery
+        tacheCompteIncompatible || currentOrder
     ) return;
 
     commandeEnCours = true;
-    demarrageTravailEnCours = false;
+    demarrageTravailEnCours = true;
     arretTravailDemande = false;
 
     try {
-        await envoyerCommande("/api/work/start");
-        travailActif = true;
-        demarrageTravailEnCours = true;
-        afficherEtatTravail(
-            "Travail activé. Recherche d'une tâche..."
-        );
-        await prendreProchaineTache();
+        const result = await envoyerCommande("/api/work/start");
+        reservationRecovery = result.reservation_recovery || null;
+
+        if (reservationRecovery) {
+            travailActif = false;
+            afficherEtatTravail(
+                "Reprise demandée. Le travail redémarrera automatiquement après la réconciliation."
+            );
+            programmerSondageRecuperation(1000);
+        } else {
+            travailActif = true;
+            afficherEtatTravail("Travail activé. Recherche d'une tâche...");
+        }
     } catch (error) {
         travailActif = false;
-        afficherEtatTravail(
-            "Impossible de démarrer : " + error.message
-        );
+        afficherEtatTravail("Impossible de démarrer : " + error.message);
     } finally {
         demarrageTravailEnCours = false;
         commandeEnCours = false;
-
-        const messageFinal = arretTravailEnCours
-            ? "Arrêt demandé. La réservation en cours est en cours de réconciliation."
-            : arretTravailDemande
-                ? currentOrder
-                    ? "Travail arrêté. La tâche réservée est conservée."
+        afficherEtatTravail(
+            reservationRecovery
+                ? "Reprise différée : réconciliation automatique en cours."
+                : travailActif
+                    ? "Travail actif."
                     : "Travail arrêté."
-                : currentOrder
-                    ? "Tâche réservée. Vérification nécessaire."
-                    : travailActif
-                        ? "Travail actif."
-                        : "Travail arrêté.";
-
-        afficherEtatTravail(messageFinal);
+        );
+        if (travailActif && !currentOrder && !reservationRecovery) {
+            prendreProchaineTache();
+        }
     }
 }
 
 async function arreterTravail() {
     if (
-        (!travailActif && !demarrageTravailEnCours) ||
-        arretTravailEnCours ||
-        arretTravailDemande ||
+        (!travailActif && !demarrageTravailEnCours && !reservationRecovery) ||
+        arretTravailEnCours || arretTravailDemande ||
         (commandeEnCours && !demarrageTravailEnCours)
     ) return;
 
@@ -1364,40 +1369,29 @@ async function arreterTravail() {
         const result = await envoyerCommande("/api/work/stop");
         travailActif = false;
         arretTravailDemande = true;
+        reservationRecovery = result.reservation_recovery || reservationRecovery;
 
-        if (result.saved !== true) {
-            afficherEtatTravail(
-                "Arrêt demandé, mais sauvegarde locale non confirmée. " +
-                "Vérifie l'état du serveur."
-            );
-        } else if (result.request_in_progress) {
-            afficherEtatTravail(
-                "Arrêt demandé. La réservation en cours sera réconciliée ; " +
-                "une éventuelle tâche restera conservée."
-            );
-        } else if (currentOrder || result.active_order_kept) {
-            afficherEtatTravail(
-                "Travail arrêté. La tâche réservée est conservée."
-            );
-        } else {
-            afficherEtatTravail(
-                "Travail arrêté. Aucune nouvelle tâche ne sera réservée."
-            );
-        }
+        afficherEtatTravail(
+            result.saved === true
+                ? reservationRecovery
+                    ? "Travail arrêté. La reprise différée est annulée ; la réconciliation continue."
+                    : currentOrder || result.active_order_kept
+                        ? "Travail arrêté. La tâche réservée est conservée."
+                        : "Travail arrêté. Aucune nouvelle tâche ne sera réservée."
+                : "Arrêt demandé, mais sauvegarde locale non confirmée."
+        );
+
+        if (reservationRecovery) programmerSondageRecuperation(1000);
     } catch (error) {
         arretTravailDemande = false;
-        afficherEtatTravail(
-            "Arrêt non confirmé : " + error.message
-        );
+        afficherEtatTravail("Arrêt non confirmé : " + error.message);
     } finally {
         arretTravailEnCours = false;
-
-        const info = document.getElementById("workMessage");
-        const messageActuel = info
-            ? info.textContent
-            : (travailActif ? "Travail actif." : "Travail arrêté.");
-
-        afficherEtatTravail(messageActuel);
+        afficherEtatTravail(
+            reservationRecovery
+                ? "Réconciliation en cours. Le travail reste arrêté."
+                : travailActif ? "Travail actif." : "Travail arrêté."
+        );
     }
 }
 
@@ -1654,6 +1648,23 @@ async function prendreProchaineTache() {
             travailActif = false;
         }
 
+        if (!currentOrder) {
+            if (error.result && error.result.reservation_recovery) {
+                reservationRecovery = error.result.reservation_recovery;
+            }
+            if (reservationRecovery || error.code === "client_request_timeout" ||
+                error.code === "reservation_recovery_pending") {
+                reservationRecoveryCheckRequired = true;
+                travailActif = false;
+                afficherEtatTravail(
+                    "Réservation incertaine. Vérification automatique de l'état serveur ; aucune nouvelle tâche ne sera demandée."
+                );
+                sonderRecuperationReservation();
+                programmerSondageRecuperation(10000);
+                return;
+            }
+        }
+
         if (currentOrder) {
             await libererTacheApresEchecQuetta(
                 currentOrder,
@@ -1743,6 +1754,10 @@ async function verifierTacheInterne() {
                 await synchroniserRecompenses();
             }
 
+            if (action === "like") {
+                await chargerComptes(comptesPage);
+            }
+
             afficherEtatTravail(
                 "Tâche confirmée par PR.SOCIAL ! Récompense : $" +
                 Number(result.reward || 0).toFixed(5)
@@ -1777,14 +1792,14 @@ async function verifierTacheInterne() {
         }
 
         if (result.error === "no_active_order") {
-            currentOrder = null;
-            verificationEnAttente = false;
+            verificationEnAttente = true;
             clearTimeout(verificationTimer);
-    annulerCompteARebours("verification");
-            afficherEtatTravail("PR.SOCIAL ne signale aucune tâche active.");
-            if (travailActif) {
-                setTimeout(prendreProchaineTache, 0);
-            }
+            annulerCompteARebours("verification");
+            afficherEtatTravail(
+                "PR.SOCIAL ne confirme pas encore la tâche. " +
+                "La réservation locale est conservée ; nouvel essai dans 60 secondes."
+            );
+            programmerVerification(60);
             return;
         }
 
@@ -1917,6 +1932,7 @@ async function libererAncienneTache() {
 async function restaurerEtatTravail() {
     try {
         const response = await fetch("/api/work/status");
+        if (!response.ok) throw new Error("HTTP " + response.status);
         const result = await response.json();
 
         compteActifServeur = String(
@@ -1928,28 +1944,34 @@ async function restaurerEtatTravail() {
         tacheCompteIncompatible = Boolean(
             currentOrder && result.active_order_account_matches === false
         );
-        travailActif = (tacheCompteIncompatible || reservationRecovery)
-            ? false
-            : result.enabled === true;
+        travailActif = !tacheCompteIncompatible &&
+            !reservationRecovery && result.enabled === true;
         verificationEnAttente = false;
 
         afficherEtatTravail(
             reservationRecovery
-                ? "ATTENTION : réservation potentiellement en attente. Vérifie PR.SOCIAL avant de confirmer la réconciliation."
+                ? "Réconciliation automatique en cours. Aucune nouvelle réservation avant sa fin."
                 : tacheCompteIncompatible
                     ? "ATTENTION : ancienne tâche liée à un autre compte. Libère-la avant de continuer."
                     : currentOrder
-                    ? "Une tâche est en cours. Retourne sur Instagram si nécessaire."
-                    : travailActif
-                        ? "Travail actif. Recherche d'une tâche..."
-                        : "Le travail automatique est désactivé."
+                        ? "Une tâche est en cours. Elle est conservée."
+                        : travailActif
+                            ? "Travail actif. Recherche d'une tâche..."
+                            : "Le travail automatique est désactivé."
         );
 
-        if (travailActif && !currentOrder) {
+        if (reservationRecovery) {
+            programmerSondageRecuperation(1000);
+        } else if (travailActif && !currentOrder) {
             prendreProchaineTache();
         }
     } catch (error) {
-        afficherEtatTravail("État du travail indisponible.");
+        travailActif = false;
+        reservationRecoveryCheckRequired = true;
+        afficherEtatTravail(
+            "Serveur local indisponible. Nouvelle tentative automatique dans 10 secondes."
+        );
+        programmerSondageRecuperation(10000);
     }
 }
 

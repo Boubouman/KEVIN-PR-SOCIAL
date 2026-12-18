@@ -109,6 +109,7 @@ def save_confirmed_reward(order, reward):
             # Les anciennes entrées sans compte restent protégées contre les doublons.
             if not existing_account or existing_account == account:
                 return True
+            return False
 
         records.append({
             "order_id": order_id,
@@ -175,32 +176,66 @@ def restore_worker_state():
     global work_enabled, active_order, reservation_recovery, service_cursor, ACCOUNT_IDENTITY
 
     try:
-        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        if not isinstance(state, dict):
-            return
+        raw_state = STATE_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        # Installation neuve : aucun état antérieur.
+        return
+    except OSError:
+        reservation_recovery = {
+            "action": "unknown",
+            "service_id": None,
+            "account_identity": ACCOUNT_IDENTITY,
+            "status": "state_file_unreadable"
+        }
+        work_enabled = False
+        return
 
-        work_enabled = False  # Redémarrage : reprise uniquement après action manuelle
+    try:
+        state = json.loads(raw_state)
+        if not isinstance(state, dict):
+            raise ValueError("invalid_state_structure")
+
+        work_enabled = False
+
         saved_account = str(state.get("account_identity") or "").strip().lstrip("@").lower()
         if saved_account:
             ACCOUNT_IDENTITY = saved_account
 
         order = state.get("active_order")
-        if isinstance(order, dict) and order.get("order_id") and order.get("url"):
+        if order is not None:
+            if (
+                not isinstance(order, dict)
+                or not order.get("order_id")
+                or not order.get("url")
+                or not normalized_order_account(order)
+            ):
+                raise ValueError("invalid_active_order")
             active_order = order
 
         recovery = state.get("reservation_recovery")
-        if isinstance(recovery, dict) and recovery.get("account_identity"):
-            reservation_recovery = recovery
+        if recovery is not None:
+            if not isinstance(recovery, dict) or not recovery.get("account_identity"):
+                raise ValueError("invalid_recovery_marker")
+            reservation_recovery = dict(recovery)
             reservation_recovery["status"] = "reconciliation_required"
             work_enabled = False
 
-        service_cursor = max(0, int(state.get("service_cursor", 0)))
-    except (OSError, ValueError, TypeError):
-        pass
+        cursor = int(state.get("service_cursor", 0))
+        if cursor < 0:
+            raise ValueError("invalid_service_cursor")
+        service_cursor = cursor
+
+    except (ValueError, TypeError):
+        reservation_recovery = {
+            "action": "unknown",
+            "service_id": None,
+            "account_identity": ACCOUNT_IDENTITY,
+            "status": "state_file_invalid"
+        }
+        work_enabled = False
 
 
 restore_worker_state()
-
 
 def set_api_token(api_token):
     global API_TOKEN
@@ -830,6 +865,14 @@ def next_order():
             or order_data.get("account")
         )
 
+        if not returned_account:
+            return jsonify({
+                "ok": False,
+                "error": "reserved_order_account_missing",
+                "message": "La réponse API ne précise pas le compte associé à la tâche.",
+                "reconciliation_required": True
+            }), 409
+
         if returned_account:
             normalized_returned = (
                 str(returned_account).strip().lstrip("@").lower()
@@ -1018,10 +1061,21 @@ def next_like_order():
             }), 409
 
         returned_account = order_data.get("account_identity") or order_data.get("account")
-        if returned_account:
-            normalized = str(returned_account).strip().lstrip("@").lower()
-            if normalized != selected_account:
-                return jsonify({"ok": False, "error": "reserved_order_account_mismatch"}), 409
+        if not returned_account:
+            return jsonify({
+                "ok": False,
+                "error": "reserved_order_account_missing",
+                "message": "La réponse API ne précise pas le compte associé à la tâche.",
+                "reconciliation_required": True
+            }), 409
+
+        normalized = str(returned_account).strip().lstrip("@").lower()
+        if normalized != selected_account:
+            return jsonify({
+                "ok": False,
+                "error": "reserved_order_account_mismatch",
+                "reconciliation_required": True
+            }), 409
 
         try:
             order_id = int(order_data.get("id"))
@@ -1270,12 +1324,28 @@ def confirm_reservation_recovery():
     return jsonify({
         "ok": True,
         "cleared": True,
-        "message": "Verrou local de récupération retiré."
+        "confirmation_source": "user_attestation",
+        "message": "Verrou retiré après confirmation manuelle. Cette confirmation n'est pas une preuve fournie par l'API PR.SOCIAL."
     })
 
 
 @app.post("/api/work/ignore")
 def ignore_order():
+    if not check_lock.acquire(blocking=False):
+        return jsonify({
+            "ok": False,
+            "error": "task_operation_in_progress",
+            "message": "Une vérification ou une libération est déjà en cours.",
+            "retry_after": 3
+        }), 409
+
+    try:
+        return _ignore_order_impl()
+    finally:
+        check_lock.release()
+
+
+def _ignore_order_impl():
     global active_order
 
     with state_lock:
