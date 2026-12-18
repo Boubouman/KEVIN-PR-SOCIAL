@@ -976,6 +976,9 @@ function afficherTachesPerso() {
 
 let travailActif = false;
 let commandeEnCours = false;
+let demarrageTravailEnCours = false;
+let arretTravailEnCours = false;
+let arretTravailDemande = false;
 let verificationTimer = null;
 let quettaPollTimer = null;
 let quettaOpenTimeout = null;
@@ -1089,40 +1092,98 @@ function afficherEtatTravail(message) {
     info.textContent = message;
     actualiserBoutonRecuperation();
     start.disabled = travailActif || Boolean(reservationRecovery);
-    stop.disabled = !travailActif;
+    stop.disabled = (!travailActif && !demarrageTravailEnCours) || arretTravailEnCours || arretTravailDemande;
     start.style.opacity = travailActif ? "0.5" : "1";
     stop.style.opacity = travailActif ? "1" : "0.5";
     actualiserPanneauFlottant();
 }
 
 async function envoyerCommande(url, body = null) {
+    const controller = typeof AbortController !== "undefined"
+        ? new AbortController()
+        : null;
+
     const options = {
         method: "POST",
         headers: {"Content-Type": "application/json"}
     };
+
+    if (controller) {
+        options.signal = controller.signal;
+    }
+
     if (body !== null) {
         options.body = JSON.stringify(body);
     }
-    const response = await fetch(url, options);
 
-    const raw = await response.text();
-    let result;
+    let timeoutId = null;
+    let timeoutTriggered = false;
+
+    const requestPromise = (async () => {
+        const response = await fetch(url, options);
+        const raw = await response.text();
+        let result;
+
+        try {
+            result = JSON.parse(raw);
+        } catch (e) {
+            throw new Error(
+                "Réponse non JSON — HTTP " + response.status +
+                " — URL : " + response.url +
+                " — Début : " + raw.slice(0, 180)
+            );
+        }
+
+        if (!response.ok || result.ok !== true) {
+            const error = new Error(
+                result.error || "Erreur HTTP " + response.status
+            );
+            error.code = result.error || "http_error";
+            error.status = response.status;
+            error.result = result;
+            throw error;
+        }
+
+        return result;
+    })();
+
+    const timeoutPromise = new Promise((resolve, reject) => {
+        timeoutId = setTimeout(() => {
+            timeoutTriggered = true;
+
+            if (controller) {
+                controller.abort();
+            }
+
+            const error = new Error(
+                "Délai d'attente dépassé après 55 secondes. " +
+                "Le serveur peut encore traiter la réservation : " +
+                "ne considère pas la tâche comme absente."
+            );
+            error.code = "client_request_timeout";
+            reject(error);
+        }, 55000);
+    });
 
     try {
-        result = JSON.parse(raw);
-    } catch (e) {
-        throw new Error(
-            "Réponse non JSON — HTTP " + response.status +
-            " — URL : " + response.url +
-            " — Début : " + raw.slice(0, 180)
-        );
-    }
+        return await Promise.race([requestPromise, timeoutPromise]);
+    } catch (error) {
+        if (timeoutTriggered || error.name === "AbortError") {
+            const timeoutError = new Error(
+                "Délai d'attente dépassé après 55 secondes. " +
+                "Le serveur peut encore traiter la réservation : " +
+                "ne considère pas la tâche comme absente."
+            );
+            timeoutError.code = "client_request_timeout";
+            throw timeoutError;
+        }
 
-    if (!response.ok || result.ok !== true) {
-        throw new Error(result.error || "Erreur HTTP " + response.status);
+        throw error;
+    } finally {
+        if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+        }
     }
-
-    return result;
 }
 
 async function selectionnerCompteServeur(username) {
@@ -1245,35 +1306,98 @@ async function reserverLikeManuellement(username, actionMessage, button) {
     }
 }
 async function activerTravail() {
-    if (commandeEnCours || travailActif || tacheCompteIncompatible || currentOrder) return;
+    if (
+        commandeEnCours || travailActif ||
+        tacheCompteIncompatible || currentOrder ||
+        reservationRecovery
+    ) return;
+
     commandeEnCours = true;
+    demarrageTravailEnCours = false;
+    arretTravailDemande = false;
+
     try {
         await envoyerCommande("/api/work/start");
         travailActif = true;
-        afficherEtatTravail("Travail activé. Recherche d'une tâche...");
+        demarrageTravailEnCours = true;
+        afficherEtatTravail(
+            "Travail activé. Recherche d'une tâche..."
+        );
         await prendreProchaineTache();
     } catch (error) {
-        afficherEtatTravail("Impossible de démarrer : " + error.message);
+        travailActif = false;
+        afficherEtatTravail(
+            "Impossible de démarrer : " + error.message
+        );
     } finally {
+        demarrageTravailEnCours = false;
         commandeEnCours = false;
+
+        const messageFinal = arretTravailEnCours
+            ? "Arrêt demandé. La réservation en cours est en cours de réconciliation."
+            : arretTravailDemande
+                ? currentOrder
+                    ? "Travail arrêté. La tâche réservée est conservée."
+                    : "Travail arrêté."
+                : currentOrder
+                    ? "Tâche réservée. Vérification nécessaire."
+                    : travailActif
+                        ? "Travail actif."
+                        : "Travail arrêté.";
+
+        afficherEtatTravail(messageFinal);
     }
 }
 
 async function arreterTravail() {
-    if (commandeEnCours || !travailActif) return;
-    commandeEnCours = true;
+    if (
+        (!travailActif && !demarrageTravailEnCours) ||
+        arretTravailEnCours ||
+        arretTravailDemande ||
+        (commandeEnCours && !demarrageTravailEnCours)
+    ) return;
+
+    arretTravailEnCours = true;
+    afficherEtatTravail("Arrêt demandé au serveur...");
+
     try {
-        await envoyerCommande("/api/work/stop");
+        const result = await envoyerCommande("/api/work/stop");
         travailActif = false;
-        afficherEtatTravail(
-            currentOrder
-                ? "Arrêt demandé. La tâche en cours sera encore vérifiée, sans nouvelle réservation."
-                : "Travail arrêté. Aucune nouvelle tâche ne sera réservée."
-        );
+        arretTravailDemande = true;
+
+        if (result.saved !== true) {
+            afficherEtatTravail(
+                "Arrêt demandé, mais sauvegarde locale non confirmée. " +
+                "Vérifie l'état du serveur."
+            );
+        } else if (result.request_in_progress) {
+            afficherEtatTravail(
+                "Arrêt demandé. La réservation en cours sera réconciliée ; " +
+                "une éventuelle tâche restera conservée."
+            );
+        } else if (currentOrder || result.active_order_kept) {
+            afficherEtatTravail(
+                "Travail arrêté. La tâche réservée est conservée."
+            );
+        } else {
+            afficherEtatTravail(
+                "Travail arrêté. Aucune nouvelle tâche ne sera réservée."
+            );
+        }
     } catch (error) {
-        afficherEtatTravail("Erreur lors de l'arrêt : " + error.message);
+        arretTravailDemande = false;
+        afficherEtatTravail(
+            "Arrêt non confirmé : " + error.message
+        );
     } finally {
-        commandeEnCours = false;
+        arretTravailEnCours = false;
+
+        const info = document.getElementById("workMessage");
+        const messageActuel = info
+            ? info.textContent
+            : (travailActif ? "Travail actif." : "Travail arrêté.");
+
+        afficherEtatTravail(messageActuel);
     }
 }
 
@@ -1480,6 +1604,16 @@ async function prendreProchaineTache() {
 
         const openedOrder = currentOrder;
 
+        // Un arrêt peut avoir été demandé pendant la réservation.
+        // Dans ce cas, conserver la tâche sans ouvrir Quetta.
+        if (arretTravailEnCours || arretTravailDemande) {
+            await libererTacheApresEchecQuetta(
+                openedOrder,
+                "Arrêt demandé avant l'ouverture de Quetta."
+            );
+            return;
+        }
+
         clearTimeout(verificationTimer);
     annulerCompteARebours("verification");
         annulerAttenteQuetta();
@@ -1510,20 +1644,44 @@ async function prendreProchaineTache() {
             "verification"
         );
     } catch (error) {
+        // Le serveur peut renvoyer une tâche conservée avec HTTP 409
+        // si l'arrêt a été demandé pendant la réservation.
+        if (!currentOrder && error.result && error.result.order) {
+            currentOrder = error.result.order;
+        }
+
+        if (error.code === "work_stopped_order_kept") {
+            travailActif = false;
+        }
+
         if (currentOrder) {
-            await libererErreurEtContinuer(
-                "Ouverture de la tâche impossible : " + error.message
+            await libererTacheApresEchecQuetta(
+                currentOrder,
+                "La tâche est conservée : " + error.message + "."
             );
         } else {
             afficherEtatTravail(
-                "Réservation impossible : " + error.message
+                "Réservation non confirmée : " + error.message +
+                ". Vérifie l'état serveur avant toute nouvelle réservation."
             );
-            if (travailActif) {
+
+            // Pas de nouvelle réservation après un arrêt demandé
+            // ni après un résultat réseau incertain.
+            if (
+                travailActif &&
+                !arretTravailDemande &&
+                error.code !== "client_request_timeout"
+            ) {
                 demarrerCompteARebours(
                     3,
                     "Nouvelle réservation dans",
                     () => {
-                        if (travailActif && !currentOrder) prendreProchaineTache();
+                        if (
+                            travailActif &&
+                            !currentOrder &&
+                            !reservationRecovery &&
+                            !arretTravailDemande
+                        ) prendreProchaineTache();
                     },
                     "reservation"
                 );
