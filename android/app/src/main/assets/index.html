@@ -1823,27 +1823,22 @@ async function verifierTacheInterne() {
 
         if (result.pending) {
             verificationEnAttente = true;
-            const retryAfter = Math.max(15, Number(result.retry_after) || 60);
 
-            if (
-                currentOrder &&
-                String(currentOrder.action || "").toLowerCase() === "like"
-            ) {
-                clearTimeout(verificationTimer);
-    annulerCompteARebours("verification");
-                afficherEtatTravail(
-                    "PR.SOCIAL vérifie encore le Like. " +
-                    "La tâche reste réservée. Utilise la vérification manuelle."
-                );
-            } else {
-                afficherEtatTravail(
-                    "Vérification en attente. Nouvelle vérification dans " +
-                    retryAfter + " secondes..."
-                );
-                clearTimeout(verificationTimer);
-    annulerCompteARebours("verification");
-                programmerVerification(retryAfter);
-            }
+            const apiRetryAfter = Number(result.retry_after);
+            const retryAfter = (
+                Number.isFinite(apiRetryAfter) && apiRetryAfter > 0
+            ) ? Math.ceil(apiRetryAfter) : 60;
+
+            clearTimeout(verificationTimer);
+            annulerCompteARebours("verification");
+
+            afficherEtatTravail(
+                "PR.SOCIAL vérifie encore la tâche. " +
+                "La réservation est conservée. Nouvelle vérification dans " +
+                retryAfter + " secondes..."
+            );
+
+            programmerVerification(retryAfter);
             return;
         }
 

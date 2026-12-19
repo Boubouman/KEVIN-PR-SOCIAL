@@ -1202,7 +1202,9 @@ def _check_order_impl():
     if result.get("ok") is True:
         if result.get("status") == "on_check":
             try:
-                retry_after = min(60, max(15, int(result.get("retry_after", 60) or 60)))
+                retry_after = int(result.get("retry_after", 60))
+                if retry_after <= 0:
+                    retry_after = 60
             except (TypeError, ValueError):
                 retry_after = 60
 
