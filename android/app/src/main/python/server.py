@@ -1514,8 +1514,16 @@ def _ignore_order_impl():
             "error": "order_id_missing"
         }), 409
 
+    service_id = order.get("service_id")
+    if service_id is None:
+        return jsonify({
+            "ok": False,
+            "error": "order_service_id_missing"
+        }), 409
+
     result, error, status = api_get("ignore", {
         "order_id": order_id,
+        "service_id": service_id,
         "account_identity": original_account
     })
 
