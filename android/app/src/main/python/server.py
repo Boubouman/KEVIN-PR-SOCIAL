@@ -61,6 +61,48 @@ STATE_FILE = Path(os.environ.get(
 REWARDS_FILE = STATE_FILE.with_name(".confirmed_rewards.json")
 
 
+DIAGNOSTICS_FILE = STATE_FILE.with_name(".prsocial_diagnostics.json")
+
+
+def save_prsocial_diagnostic(event, details):
+    """Journal local limité aux diagnostics techniques non secrets."""
+    allowed = {
+        "service_id", "order_id", "account_identity", "http_status",
+        "api_ok", "api_error", "response_is_dict",
+        "returned_account", "returned_service_id",
+        "status", "pending", "retry_after", "error"
+    }
+    record = {
+        "time": datetime.now(timezone.utc).isoformat(),
+        "event": str(event)[:40],
+        "details": {
+            key: value for key, value in details.items()
+            if key in allowed
+        }
+    }
+
+    with state_lock:
+        try:
+            try:
+                data = json.loads(DIAGNOSTICS_FILE.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                data = []
+            if not isinstance(data, list):
+                data = []
+            data.append(record)
+            temporary = DIAGNOSTICS_FILE.with_name(
+                ".prsocial_diagnostics.json.tmp"
+            )
+            temporary.write_text(
+                json.dumps(data[-100:], ensure_ascii=False),
+                encoding="utf-8"
+            )
+            temporary.replace(DIAGNOSTICS_FILE)
+            return True
+        except (OSError, ValueError, TypeError):
+            return False
+
+
 def save_confirmed_reward(order, reward):
     """Enregistre une récompense par commande et compte sans perdre l'historique."""
     import math
@@ -138,11 +180,12 @@ def configure_android(data_dir, api_token, account_identity="",
                      api_base="https://api.pr.social/api/v1", html_path=None,
                      local_auth_token=None):
     """Configuration transmise par l'application Android au démarrage."""
-    global STATE_FILE, REWARDS_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE, LOCAL_AUTH_TOKEN
+    global STATE_FILE, REWARDS_FILE, DIAGNOSTICS_FILE, API_TOKEN, ACCOUNT_IDENTITY, API_BASE, HTML_FILE, LOCAL_AUTH_TOKEN
     private_dir = Path(data_dir)
     private_dir.mkdir(parents=True, exist_ok=True)
     STATE_FILE = private_dir / ".worker_state.json"
     REWARDS_FILE = private_dir / ".confirmed_rewards.json"
+    DIAGNOSTICS_FILE = private_dir / ".prsocial_diagnostics.json"
     API_TOKEN = api_token or ""
     ACCOUNT_IDENTITY = str(account_identity or "").strip().lstrip("@").lower()
     API_BASE = (api_base or "https://api.pr.social/api/v1").rstrip("/")
@@ -601,32 +644,48 @@ def diagnostics():
                 float(r.get("reward", 0) or 0)
                 for r in valid
             )
-            return jsonify({
-                "ok": True,
+            registry = {
                 "registry": "available",
                 "total_records": len(valid),
                 "likes": sum(r["action"] == "like" for r in valid),
                 "follows": sum(r["action"] == "follow" for r in valid),
-                "earned": round(total, 8),
-                "active_order": active_order is not None,
-                "worker_enabled": work_enabled
-            })
+                "earned": round(total, 8)
+            }
         except FileNotFoundError:
-            return jsonify({
-                "ok": True,
+            registry = {
                 "registry": "not_created",
                 "total_records": 0,
                 "likes": 0,
                 "follows": 0,
-                "earned": 0,
-                "active_order": active_order is not None,
-                "worker_enabled": work_enabled
-            })
+                "earned": 0
+            }
         except (OSError, ValueError, TypeError):
             return jsonify({
                 "ok": False,
                 "registry": "unreadable_or_invalid"
             }), 500
+
+        try:
+            diagnostic_events = json.loads(
+                DIAGNOSTICS_FILE.read_text(encoding="utf-8")
+            )
+            if not isinstance(diagnostic_events, list):
+                diagnostic_events = []
+        except (FileNotFoundError, OSError, ValueError):
+            diagnostic_events = []
+
+        diagnostic_events = [
+            event for event in diagnostic_events
+            if isinstance(event, dict)
+        ][-100:]
+
+        return jsonify({
+            "ok": True,
+            **registry,
+            "diagnostic_events": diagnostic_events,
+            "active_order": active_order is not None,
+            "worker_enabled": work_enabled
+        })
 
 
 @app.post("/api/work/start")
@@ -823,12 +882,30 @@ def next_order():
                     "error": "reservation_intent_save_failed"
                 }), 500
 
+        app.logger.warning(
+            "PRSOCIAL_ORDER_REQUEST %s",
+            json.dumps({
+                "service_id": int(selected["service_id"]),
+                "account_identity": ACCOUNT_IDENTITY
+            }, ensure_ascii=False)
+        )
+        save_prsocial_diagnostic("ORDER_REQUEST", {
+            "service_id": int(selected["service_id"]),
+            "account_identity": ACCOUNT_IDENTITY
+        })
+
         result, error, status = api_get("getOrder", {
             "service_id": int(selected["service_id"]),
             "account_identity": ACCOUNT_IDENTITY
         })
 
         if error:
+            save_prsocial_diagnostic("ORDER_TRANSPORT_ERROR", {
+                "service_id": int(selected["service_id"]),
+                "account_identity": ACCOUNT_IDENTITY,
+                "http_status": status,
+                "error": error.get("error") if isinstance(error, dict) else str(error)
+            })
             return jsonify({"ok": False, **error}), status
 
         if not isinstance(result, dict):
@@ -838,6 +915,39 @@ def next_order():
             }), 502
 
         order_data = result.get("response")
+
+        app.logger.warning(
+            "PRSOCIAL_ORDER_RESULT %s",
+            json.dumps({
+                "http_status": status,
+                "api_ok": result.get("ok"),
+                "api_error": result.get("error"),
+                "response_is_dict": isinstance(order_data, dict),
+                "order_id": order_data.get("id") if isinstance(order_data, dict) else None,
+                "returned_account": (
+                    order_data.get("account_identity") or order_data.get("account")
+                    if isinstance(order_data, dict) else None
+                ),
+                "returned_service_id": (
+                    order_data.get("service_id") if isinstance(order_data, dict) else None
+                )
+            }, ensure_ascii=False)
+        )
+        save_prsocial_diagnostic("ORDER_RESULT", {
+            "http_status": status,
+            "api_ok": result.get("ok"),
+            "api_error": result.get("error"),
+            "response_is_dict": isinstance(order_data, dict),
+            "order_id": order_data.get("id") if isinstance(order_data, dict) else None,
+            "returned_account": (
+                order_data.get("account_identity") or order_data.get("account")
+                if isinstance(order_data, dict) else None
+            ),
+            "returned_service_id": (
+                order_data.get("service_id") if isinstance(order_data, dict) else None
+            )
+        })
+
 
         if not isinstance(order_data, dict):
             api_error = result.get("error", "invalid_order_response")
@@ -1049,6 +1159,7 @@ def next_like_order():
             return jsonify({"ok": False, "error": "invalid_order_response"}), 502
 
         order_data = result.get("response")
+
         if not isinstance(order_data, dict):
             return jsonify({
                 "ok": False,
@@ -1191,6 +1302,12 @@ def _check_order_impl():
     })
 
     if error:
+        save_prsocial_diagnostic("CHECK_TRANSPORT_ERROR", {
+            "order_id": order.get("order_id"),
+            "account_identity": account,
+            "http_status": status,
+            "error": error.get("error") if isinstance(error, dict) else str(error)
+        })
         return jsonify({"ok": False, **error}), status
 
     if not isinstance(result, dict):
@@ -1198,6 +1315,28 @@ def _check_order_impl():
             "ok": False,
             "error": "invalid_check_response"
         }), 502
+
+    app.logger.warning(
+        "PRSOCIAL_CHECK_DIAG %s",
+        json.dumps({
+            "order_id": order.get("order_id"),
+            "account_identity": account,
+            "ok": result.get("ok"),
+            "status": result.get("status"),
+            "pending": result.get("pending"),
+            "retry_after": result.get("retry_after"),
+            "error": result.get("error")
+        }, ensure_ascii=False)
+    )
+    save_prsocial_diagnostic("CHECK_RESULT", {
+        "order_id": order.get("order_id"),
+        "account_identity": account,
+        "api_ok": result.get("ok"),
+        "status": result.get("status"),
+        "pending": result.get("pending"),
+        "retry_after": result.get("retry_after"),
+        "error": result.get("error")
+    })
 
     if result.get("ok") is True:
         if result.get("status") == "on_check":
