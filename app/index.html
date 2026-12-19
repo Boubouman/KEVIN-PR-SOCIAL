@@ -1481,9 +1481,53 @@ async function libererTacheApresEchecQuetta(order, raison) {
     annulerAttenteQuetta();
     clearTimeout(verificationTimer);
     annulerCompteARebours("verification");
+
     afficherEtatTravail(
-        raison + " La tâche est conservée. Tu peux la libérer manuellement."
+        raison + " Demande de libération auprès de PR.SOCIAL..."
     );
+
+    try {
+        const liberation = await envoyerCommande("/api/work/ignore");
+
+        if (
+            !liberation ||
+            liberation.released !== true ||
+            currentOrder !== order
+        ) {
+            throw new Error("Libération PR.SOCIAL non confirmée.");
+        }
+
+        currentOrder = null;
+        verificationEnAttente = false;
+        clearTimeout(verificationTimer);
+        annulerCompteARebours("verification");
+
+        afficherEtatTravail(
+            "Tâche libérée : confirmation reçue de PR.SOCIAL."
+        );
+
+        if (
+            travailActif &&
+            !arretTravailDemande &&
+            !arretTravailEnCours
+        ) {
+            setTimeout(() => {
+                if (
+                    travailActif &&
+                    !currentOrder &&
+                    !arretTravailDemande &&
+                    !arretTravailEnCours
+                ) {
+                    prendreProchaineTache();
+                }
+            }, 0);
+        }
+    } catch (error) {
+        afficherEtatTravail(
+            raison + ". Libération impossible : " +
+            error.message + ". La tâche reste réservée."
+        );
+    }
 }
 
 function extraireProfilInstagram(url) {
