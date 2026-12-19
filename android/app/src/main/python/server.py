@@ -1296,8 +1296,17 @@ def _check_order_impl():
             "error": "active_order_account_missing"
         }), 409
 
+    if order.get("service_id") is None:
+        return jsonify({
+            "ok": False,
+            "completed": False,
+            "error": "active_order_service_id_missing",
+            "message": "Cette ancienne réservation ne contient pas son service_id."
+        }), 409
+
     result, error, status = api_get("check", {
         "order_id": order["order_id"],
+        "service_id": order["service_id"],
         "account_identity": account
     })
 
